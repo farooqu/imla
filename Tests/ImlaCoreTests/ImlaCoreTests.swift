@@ -21,22 +21,56 @@ import Testing
     #expect(CleanupPrompt.accept(answer, input: question) == nil)
 }
 
-@Test func configDecodesOlderFilesWithDefaults() throws {
+@Test func configFallsBackToBuiltInForLegacyOllamaSettings() throws {
     // "boost" is a removed per-term setting; files that still have it must load.
-    let json = #"{"ollamaModel":"qwen3:4b","vocabulary":[{"term":"Jira","boost":false},{"term":" jira "},{"term":"MR"}]}"#
+    let json = #"{"cleanupEngine":"ollama","ollamaURL":"http://localhost:11434","ollamaModel":"qwen3:4b","vocabulary":[{"term":"Jira","boost":false},{"term":" jira "},{"term":"MR"}]}"#
     let config = try JSONDecoder().decode(ImlaConfig.self, from: Data(json.utf8))
-    #expect(config.ollamaModel == "qwen3:4b")
-    #expect(config.llmCleanup == true)
-    #expect(config.cleanupEngine == .builtIn)
+    #expect(config.usesBuiltInCleanup)
+    #expect(config.openAIURL.isEmpty && config.openAIModel.isEmpty)
     #expect(config.boostTerms == ["Jira", "MR"])
 }
 
 @Test func freshConfigHasNoPersonalDefaults() throws {
-    // A new install, and a file written by one, start with no terms and no Ollama model.
+    // A new install, and a file written by one, start with no terms and no remote model.
     let config = try JSONDecoder().decode(ImlaConfig.self, from: Data("{}".utf8))
     #expect(config.vocabulary.isEmpty)
-    #expect(config.ollamaModel.isEmpty)
-    #expect(ImlaConfig().vocabulary.isEmpty && ImlaConfig().ollamaModel.isEmpty)
+    #expect(config.openAIURL.isEmpty && config.openAIModel.isEmpty)
+    #expect(ImlaConfig().vocabulary.isEmpty && ImlaConfig().openAIModel.isEmpty)
+}
+
+@Test func openAICleanupUsesGatewayPathAndBearerAndRejectsTruncation() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [CleanupGatewayStub.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    let client = try OpenAIClient(baseURL: "https://gateway.example/llm/v1/", model: "local/qwen")
+    let text = try await client.complete(system: "Polish", user: "ship it friday", apiKey: "test-key", session: session)
+    #expect(text == "Ship it Friday.")
+    await #expect {
+        try await client.complete(system: "Polish", user: "ship it friday", apiKey: "truncated-test-key", session: session)
+    } throws: { error in
+        error.localizedDescription == "The model didn’t return a complete text response."
+    }
+}
+
+private final class CleanupGatewayStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let auth = request.value(forHTTPHeaderField: "Authorization")
+        let status = request.httpMethod == "POST" && request.url?.path == "/llm/v1/chat/completions"
+            && ["Bearer test-key", "Bearer truncated-test-key"].contains(auth ?? "") ? 200 : 401
+        let finishReason = auth == "Bearer test-key" ? "stop" : "length"
+        let body = #"{"choices":[{"message":{"content":"Ship it Friday."},"finish_reason":"\#(finishReason)"}]}"#
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }
 
 @Test func s1MiniPromptIsTheTrainedFormat() {

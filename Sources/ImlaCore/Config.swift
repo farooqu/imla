@@ -42,8 +42,7 @@ public struct Hotkey: Codable, Hashable {
 public enum CleanupEngine: String, Codable, CaseIterable {
     /// S1-mini, in process.
     case builtIn
-    /// Any model served by Ollama.
-    case ollama
+    case openAICompatible
 }
 
 /// S1-mini's trained registers, from least to most formal.
@@ -74,9 +73,8 @@ public enum CleanupStyle: String, Codable, CaseIterable {
 }
 
 public struct ImlaConfig: Codable, Equatable {
-    public var ollamaURL = "http://localhost:11434"
-    /// Empty until you choose one of your Ollama models.
-    public var ollamaModel = ""
+    public var openAIURL = ""
+    public var openAIModel = ""
     public var llmCleanup = true
     public var cleanupEngine = CleanupEngine.builtIn
     /// The register S1-mini writes in.
@@ -93,9 +91,10 @@ public struct ImlaConfig: Codable, Equatable {
         // Tolerate missing keys so new settings don't reset existing files.
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = ImlaConfig()
-        ollamaURL = try c.decodeIfPresent(String.self, forKey: .ollamaURL) ?? d.ollamaURL
-        ollamaModel = try c.decodeIfPresent(String.self, forKey: .ollamaModel) ?? d.ollamaModel
+        openAIURL = try c.decodeIfPresent(String.self, forKey: .openAIURL) ?? d.openAIURL
+        openAIModel = try c.decodeIfPresent(String.self, forKey: .openAIModel) ?? d.openAIModel
         llmCleanup = try c.decodeIfPresent(Bool.self, forKey: .llmCleanup) ?? d.llmCleanup
+        // Retired engines fall back to local cleanup rather than forwarding to an unconfigured server.
         cleanupEngine = (try? c.decodeIfPresent(CleanupEngine.self, forKey: .cleanupEngine)) ?? d.cleanupEngine
         cleanupStyle = (try? c.decodeIfPresent(CleanupStyle.self, forKey: .cleanupStyle)) ?? d.cleanupStyle
         hotkey = try c.decodeIfPresent(Hotkey.self, forKey: .hotkey) ?? d.hotkey

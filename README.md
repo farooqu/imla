@@ -22,7 +22,7 @@
 - **Clean:** fillers, stutters, and self-corrections ("Friday, actually make that Thursday") are cleaned up before the text is pasted, and "new paragraph" starts one.
 - **Your words:** a vocabulary of names and jargon steers recognition toward them and fixes the usual misspellings.
 - **Back where you started:** the text goes into the field you were typing in when you started, even if something else took focus while you talked.
-- **Private:** speech recognition (NVIDIA's Nemotron Speech Streaming English 0.6B) and cleanup ("S1-mini" by "Superwhisper") run on your Mac's GPU, so nothing you say leaves it. Cleanup can use a model in [Ollama](https://ollama.com) instead.
+- **Private by default:** speech recognition (NVIDIA's Nemotron Speech Streaming English 0.6B) and cleanup ("S1-mini" by "Superwhisper") run on your Mac's GPU. You can also choose an OpenAI-compatible server for cleanup.
 
 ## Install
 
@@ -67,6 +67,14 @@ If Imla can't paste, the text is never lost or typed into the wrong place:
 - **Device Control and Data Access (Accessibility) isn't allowed:** Imla can't paste into other apps, so every dictation goes to the clipboard instead.
 - **Either way,** the last 20 dictations are in **Recent Dictations** in the menu and in **Settings → History**, which also shows what was heard and how quickly the text was ready.
 
+### Use Bifrost or another OpenAI-compatible gateway
+
+In **Settings → Cleanup**, turn on **Polish with LLM** and select **OpenAI-compatible**. Enter the gateway's base URL (include `/v1` if required) and the model ID that gateway accepts. If it requires authentication, enter an API key and click **Save Key**. Imla stores the key in macOS Keychain for that URL. **Check model** sends a sample text request without using your dictation.
+
+Speech recognition stays on the Mac. The cleanup server gets transcript text, the vocabulary glossary, and the target app's name, but no audio. If cleanup fails or times out, Imla uses the locally rule-cleaned text.
+
+If you previously selected Ollama cleanup, Imla returns to **Built-in**. To keep using Ollama on this Mac, select **OpenAI-compatible** and enter `http://localhost:11434/v1` and your model ID. Servers on other machines require HTTPS.
+
 ## Vocabulary
 
 Add names, jargon, and abbreviations in Settings → Vocabulary, or in `~/Library/Application Support/Imla/config.json`:
@@ -77,7 +85,7 @@ Add names, jargon, and abbreviations in Settings → Vocabulary, or in `~/Librar
 
 - Every term biases the decoder toward it while you speak.
 - **Sounds like** lists what recognition writes instead. Each is replaced with the term as a whole word, ignoring case.
-- With Ollama cleanup, every term is given to the model as a glossary.
+- With OpenAI-compatible cleanup, every term is given to the model as a glossary.
 
 Settings → History shows what was heard next to what was typed, which is the quickest way to spot misrecognitions to add.
 
@@ -91,14 +99,14 @@ Measured on an M4 Max with both built-in models loaded:
 | Memory | About 950 MB resident, of which about 400 MB is Imla's own; the rest is the memory-mapped model files, which macOS can page out and which other apps using the same files share |
 | Speed | Final transcript about 30 ms after you stop; cleanup about 50 ms for a typical dictation; an 850-word dictation about 3 s |
 
-Turning off **Polish with LLM**, or using Ollama for cleanup, unloads S1-mini.
+Turning off **Polish with LLM**, or choosing a different cleanup backend, unloads S1-mini.
 
 ## How it works
 
 1. Microphone audio is converted to 16 kHz mono and decoded by Nemotron as you speak, so recognition is nearly done when you stop.
 2. Every vocabulary term biases Nemotron's decoder toward it (RNNT phrase boosting).
 3. Rule-based cleanup replaces "sounds like" spellings with their terms and drops fillers (um, uh) and immediately repeated words.
-4. With **Polish with LLM** on, the cleanup model removes remaining fillers, keeps only the corrected version when you backtrack ("Friday, actually make that Thursday"), turns "new paragraph" into a break, and adds punctuation. S1-mini writes numbers as digits and may add paragraph breaks to long dictations. Its **Style** setting picks the register, from Casual (all lowercase) to Formal (no contractions), and dictations into Mail or Outlook get email layout: a greeting and sign-off you say go on their own lines. History shows which style each dictation used. With Ollama, the vocabulary is also sent as a glossary, and Imla warms the model when you start talking. If cleanup fails or returns something that isn't a cleanup (such as an answer to a question you dictated), the rule-cleaned text is used.
+4. With **Polish with LLM** on, the cleanup model removes remaining fillers, keeps only the corrected version when you backtrack ("Friday, actually make that Thursday"), turns "new paragraph" into a break, and adds punctuation. S1-mini writes numbers as digits and may add paragraph breaks to long dictations. Its **Style** setting picks the register, from Casual (all lowercase) to Formal (no contractions), and dictations into Mail or Outlook get email layout: a greeting and sign-off you say go on their own lines. History shows which style each dictation used. If cleanup fails or returns something that isn't a cleanup (such as an answer to a question you dictated), the rule-cleaned text is used.
 5. The text is pasted where you started; see [Where your text goes](#where-your-text-goes).
 
 ### Speech model

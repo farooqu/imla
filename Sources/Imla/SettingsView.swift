@@ -58,7 +58,8 @@ private struct ModelSetupBanner: View {
 
 private struct GeneralTab: View {
     @ObservedObject var controller: DictationController
-    @ViewState private var llmStatus: String?
+    @ViewState private var openAIStatus: String?
+    @ViewState private var apiKeyDraft = ""
     @ViewState private var trusted = Paster.canPaste
     @ViewState private var mic = AVCaptureDevice.authorizationStatus(for: .audio)
 
@@ -95,7 +96,7 @@ private struct GeneralTab: View {
                 Toggle("Polish with LLM: remove fillers and apply self-corrections", isOn: $controller.config.llmCleanup)
                 Picker("Model", selection: $controller.config.cleanupEngine) {
                     Text("Built-in").tag(CleanupEngine.builtIn)
-                    Text("Ollama").tag(CleanupEngine.ollama)
+                    Text("OpenAI-compatible").tag(CleanupEngine.openAICompatible)
                 }
                 .pickerStyle(.segmented)
                 .disabled(!controller.config.llmCleanup)
@@ -112,10 +113,23 @@ private struct GeneralTab: View {
                     .disabled(!controller.config.llmCleanup)
                     Text("\(controller.config.cleanupStyle.detail) Runs on this Mac. The model is kept in the Hugging Face cache, so other apps using it share one copy.")
                         .font(.caption).foregroundStyle(.secondary)
-                case .ollama:
-                    TextField("Ollama URL", text: $controller.config.ollamaURL)
-                    TextField("Model", text: $controller.config.ollamaModel, prompt: Text("such as gemma3:4b"))
-                    StatusRow(label: "Check model", status: llmStatus) { llmStatus = await checkLLM() }
+                case .openAICompatible:
+                    TextField("Base URL", text: $controller.config.openAIURL, prompt: Text("https://gateway.example/v1"))
+                        .onChange(of: controller.config.openAIURL) {
+                            apiKeyDraft = ""
+                            openAIStatus = nil
+                        }
+                    TextField("Model", text: $controller.config.openAIModel, prompt: Text("Provider model ID"))
+                        .onChange(of: controller.config.openAIModel) { openAIStatus = nil }
+                    SecureField("API key", text: $apiKeyDraft, prompt: Text("Optional; stored in Keychain"))
+                    HStack {
+                        Button("Save Key") { saveOpenAIKey(apiKeyDraft) }
+                            .disabled(apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Remove Key") { saveOpenAIKey("") }
+                    }
+                    StatusRow(label: "Check model", status: openAIStatus) { await checkOpenAI() }
+                    Text("Cleanup sends transcript text, vocabulary, and the target app name to this server. Audio stays on this Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section("Permissions") {
@@ -139,16 +153,31 @@ private struct GeneralTab: View {
         }
     }
 
-    private func checkLLM() async -> String {
+    private func saveOpenAIKey(_ key: String) {
+        do {
+            let c = controller.config
+            try OpenAIClient(baseURL: c.openAIURL, model: c.openAIModel).saveAPIKey(key)
+            apiKeyDraft = ""
+            openAIStatus = key.isEmpty ? "Key removed" : "Key saved in Keychain"
+        } catch {
+            openAIStatus = "⚠️ \(error.localizedDescription)"
+        }
+    }
+
+    private func checkOpenAI() async {
         let c = controller.config
-        guard let base = URL(string: c.ollamaURL),
-              let (data, _) = try? await URLSession.shared.data(from: base.appendingPathComponent("api/tags")),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return "❌ Unreachable" }
-        let names = (json["models"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-        let model = c.ollamaModel.trimmingCharacters(in: .whitespaces)
-        let have = names.isEmpty ? "none" : names.joined(separator: ", ")
-        if model.isEmpty { return "⚠️ Enter a model name. Have: \(have)" }
-        return names.contains(model) ? "✅ \(model) available" : "⚠️ Model not found. Have: \(have)"
+        let status: String
+        do {
+            let client = try OpenAIClient(baseURL: c.openAIURL, model: c.openAIModel)
+            _ = try await client.complete(system: "Fix the capitalization and punctuation. Return only the corrected text.",
+                                          user: "ship it friday", apiKey: client.apiKey())
+            status = "✅ Model responded"
+        } catch {
+            status = "⚠️ \(error.localizedDescription)"
+        }
+        if c.openAIURL == controller.config.openAIURL && c.openAIModel == controller.config.openAIModel {
+            openAIStatus = status
+        }
     }
 }
 
@@ -253,7 +282,7 @@ private struct VocabularyTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Terms you use. Recognition is biased toward every term while you speak. "
-                 + "“Sounds like” spellings are replaced with the term after recognition. Ollama cleanup also gets the whole list.")
+                 + "“Sounds like” spellings are replaced with the term after recognition. External cleanup also gets the whole list.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Table($controller.config.vocabulary, selection: $selection) {
                 TableColumn("Term") { $entry in TextField("Term", text: $entry.term) }

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Rule-based cleanup applied to every transcript, with or without the LLM.
 public enum TextRules {
@@ -82,53 +83,91 @@ public enum CleanupPrompt {
     }
 }
 
-public struct OllamaClient {
-    public var baseURL: URL
-    public var model: String
+public struct OpenAIClient {
+    public let baseURL: URL
+    public let model: String
 
-    public init(baseURL: URL, model: String) {
-        self.baseURL = baseURL
-        self.model = model
-    }
-
-    /// Loads the model so the first cleanup doesn't pay the multi-second load.
-    public func warm() async {
-        var request = URLRequest(url: baseURL.appendingPathComponent("api/generate"))
-        request.httpMethod = "POST"
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "keep_alive": "30m"])
-        _ = try? await URLSession.shared.data(for: request)
-    }
-
-    public func stream(system: String, user: String) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    var request = URLRequest(url: baseURL.appendingPathComponent("api/chat"))
-                    request.httpMethod = "POST"
-                    request.timeoutInterval = 30
-                    request.httpBody = try JSONSerialization.data(withJSONObject: [
-                        "model": model, "stream": true, "think": false, "keep_alive": "30m",
-                        "options": ["temperature": 0],
-                        "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
-                    ] as [String: Any])
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                    if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                        throw URLError(.badServerResponse)
-                    }
-                    for try await line in bytes.lines {
-                        guard let obj = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
-                        if let error = obj["error"] as? String { throw NSError(domain: "Ollama", code: 1, userInfo: [NSLocalizedDescriptionKey: error]) }
-                        if let piece = (obj["message"] as? [String: Any])?["content"] as? String, !piece.isEmpty {
-                            continuation.yield(piece)
-                        }
-                        if obj["done"] as? Bool == true { break }
-                    }
-                    continuation.finish()
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in task.cancel() }
+    public init(baseURL: String, model: String) throws {
+        let address = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: address), let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              let url = parts.url,
+              parts.scheme == "https" || (parts.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)) else {
+            throw Self.failure("Enter an HTTPS base URL, or an HTTP URL on this Mac.")
         }
+        self.baseURL = url
+        self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // Scope the credential to the configured endpoint so changing the URL cannot send its key elsewhere.
+    private var keyQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Imla OpenAI Cleanup",
+         kSecAttrAccount as String: baseURL.absoluteString]
+    }
+
+    public func saveAPIKey(_ key: String) throws {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let status: OSStatus
+        if key.isEmpty {
+            status = SecItemDelete(keyQuery as CFDictionary)
+            if status == errSecItemNotFound { return }
+        } else {
+            let attributes = [kSecValueData as String: Data(key.utf8)]
+            let update = SecItemUpdate(keyQuery as CFDictionary, attributes as CFDictionary)
+            status = update == errSecItemNotFound
+                ? SecItemAdd(keyQuery.merging(attributes) { _, new in new } as CFDictionary, nil) : update
+        }
+        guard status == errSecSuccess else { throw Self.failure("Couldn’t update the API key in Keychain (\(status)).") }
+    }
+
+    public func apiKey() throws -> String {
+        var query = keyQuery
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return "" }
+        guard status == errSecSuccess, let data = result as? Data, let key = String(data: data, encoding: .utf8) else {
+            throw Self.failure("Couldn’t read the API key from Keychain (\(status)).")
+        }
+        return key
+    }
+
+    public func complete(system: String, user: String, apiKey: String, session: URLSession = .shared) async throws -> String {
+        guard !model.isEmpty else { throw Self.failure("Enter a model name.") }
+        var request = URLRequest(url: baseURL.appendingPathComponent("chat/completions"), timeoutInterval: 10)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !apiKey.isEmpty { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+        request.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": model, "stream": false, "temperature": 0,
+            "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
+        ] as [String: Any])
+        let (data, response) = try await session.data(for: request, delegate: NoRedirect())
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        guard response.statusCode == 200 else { throw Self.failure("The server returned HTTP \(response.statusCode).") }
+        struct Completion: Decodable {
+            struct Choice: Decodable {
+                struct Message: Decodable { let content: String? }
+                let message: Message
+                let finish_reason: String?
+            }
+            let choices: [Choice]
+        }
+        guard let choice = try JSONDecoder().decode(Completion.self, from: data).choices.first,
+              choice.finish_reason == nil || choice.finish_reason == "stop",
+              let text = choice.message.content, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw Self.failure("The model didn’t return a complete text response.")
+        }
+        return text
+    }
+
+    private static func failure(_ message: String) -> NSError {
+        NSError(domain: "Imla.OpenAI", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+    }
+
+    // A redirect must not forward dictated text to a server the user didn't configure.
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
     }
 }

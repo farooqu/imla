@@ -268,7 +268,6 @@ final class DictationController: ObservableObject {
         phase = .listening
         HotkeyCenter.shared.register(Self.cancelHotkey, .escape, pressed: { [weak self] in self?.cancel() })
         if config.playSounds { NSSound(named: "Tink")?.play() }
-        if config.llmCleanup, config.cleanupEngine == .ollama, let ollama { Task.detached { await ollama.warm() } }
     }
 
     func stop() {
@@ -341,32 +340,23 @@ final class DictationController: ObservableObject {
 
     /// Returns nil to keep the rule-cleaned text, such as when the model isn't available.
     private func polish(_ text: String, email: Bool) async -> String? {
-        var output = ""
+        let output: String
         do {
             switch config.cleanupEngine {
             case .builtIn:
                 // S1-mini has its own trained prompt; the vocabulary reaches it through recognition and the rules.
                 guard let cleaner, let cleaned = try await cleaner.clean(text, style: config.cleanupStyle, email: email) else { return nil }
                 output = cleaned
-            case .ollama:
-                guard let ollama else { return nil }
+            case .openAICompatible:
+                let client = try OpenAIClient(baseURL: config.openAIURL, model: config.openAIModel)
                 let system = CleanupPrompt.system(vocabulary: config.vocabulary, targetApp: targetApp?.localizedName)
-                for try await piece in ollama.stream(system: system, user: CleanupPrompt.user(text)) {
-                    output += piece
-                }
+                output = try await client.complete(system: system, user: CleanupPrompt.user(text), apiKey: client.apiKey())
             }
         } catch {
             NSLog("Imla: LLM cleanup failed: \(error.localizedDescription)")
             return nil
         }
         return CleanupPrompt.accept(output, input: text)
-    }
-
-    /// None until a model is chosen.
-    private var ollama: OllamaClient? {
-        let model = config.ollamaModel.trimmingCharacters(in: .whitespaces)
-        guard !model.isEmpty else { return nil }
-        return URL(string: config.ollamaURL).map { OllamaClient(baseURL: $0, model: model) }
     }
 
     /// Nothing was heard: let the pill go without a message.
