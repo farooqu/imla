@@ -62,10 +62,12 @@ struct FocusTarget {
     }
 
     private static func isEditable(_ element: AXUIElement) -> Bool {
-        if let role = value(element, kAXRoleAttribute) as? String, textRoles.contains(role) { return true }
+        let role = value(element, kAXRoleAttribute) as? String
+        if let role, textRoles.contains(role) { return true }
         var settable: DarwinBoolean = false
         AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable)
-        return settable.boolValue && axValue(element, kAXSelectedTextRangeAttribute) != nil
+        // WebKit can expose a rich-text editor as an editable web area without a character selection range.
+        return settable.boolValue && (role == "AXWebArea" || axValue(element, kAXSelectedTextRangeAttribute) != nil)
     }
 
     private static func caretRect(_ element: AXUIElement) -> CGRect? {
