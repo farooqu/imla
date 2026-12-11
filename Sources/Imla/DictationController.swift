@@ -2,6 +2,15 @@ import AppKit
 import AVFoundation
 import ImlaCore
 
+private protocol RecognitionSession: AnyObject {
+    func push(_ samples: [Float])
+    func finish() async throws -> String
+    func cancel()
+}
+
+extension NemotronStream: RecognitionSession {}
+extension BatchTranscription: RecognitionSession {}
+
 struct HistoryItem: Identifiable, Codable {
     var id = UUID()
     var date = Date()
@@ -63,6 +72,19 @@ final class DictationController: ObservableObject {
             guard config != oldValue else { return }
             try? config.save()
             if config.hotkey != oldValue.hotkey { registerHotkey() }
+            if config.speechEngine != oldValue.speechEngine {
+                if config.speechEngine == .local {
+                    switch modelState {
+                    case .installing: break
+                    default:
+                        modelState = .loading
+                        Task { await loadModel() }
+                    }
+                } else {
+                    modelLoadID = UUID()
+                    engine = nil
+                }
+            }
             if config.usesBuiltInCleanup != oldValue.usesBuiltInCleanup { Task { await loadCleanupModel() } }
         }
     }
@@ -72,8 +94,9 @@ final class DictationController: ObservableObject {
 
     private let recorder = AudioRecorder()
     private var engine: NemotronEngine?
+    private var modelLoadID = UUID()
     private var cleaner: S1MiniEngine?
-    private var stream: NemotronStream?
+    private var recognition: (any RecognitionSession)?
     private var targetApp: NSRunningApplication?
     private var target: FocusTarget?
     private var startedAt = Date()
@@ -98,6 +121,7 @@ final class DictationController: ObservableObject {
     /// and it aborts if a model's GPU buffers are still alive then.
     func unloadModels() {
         cancel()
+        modelLoadID = UUID()
         engine = nil
         cleaner = nil
     }
@@ -105,11 +129,15 @@ final class DictationController: ObservableObject {
     /// Loads the shared model if it's installed; otherwise Settings offers to download it.
     func loadModel() async {
         modelState = .loading
+        guard config.speechEngine == .local else { return }
+        let id = UUID()
+        modelLoadID = id
         let url = NemotronModel.url
         let result: Result<NemotronEngine?, Error> = await Task.detached {
             guard NemotronModel.isInstalled() else { return .success(nil) }
             return Result { try NemotronEngine(model: url) }
         }.value
+        guard modelLoadID == id else { return }
         switch result {
         case .success(let loaded?): engine = loaded; modelState = .ready
         case .success(nil): modelState = .missing
@@ -137,6 +165,7 @@ final class DictationController: ObservableObject {
     }
 
     func installModel() {
+        guard config.speechEngine == .local else { return }
         install(\.modelState, NemotronModel.downloadBytes, NemotronModel.install, then: loadModel)
     }
 
@@ -147,14 +176,14 @@ final class DictationController: ObservableObject {
     /// The models dictation needs that aren't installed, with their download sizes.
     var missingModels: [Int64] {
         var sizes: [Int64] = []
-        if Self.needsInstall(modelState) { sizes.append(NemotronModel.downloadBytes) }
+        if config.speechEngine == .local, Self.needsInstall(modelState) { sizes.append(NemotronModel.downloadBytes) }
         if config.usesBuiltInCleanup, Self.needsInstall(cleanupModelState) { sizes.append(S1MiniModel.downloadBytes) }
         return sizes
     }
 
     /// Downloads every model in `missingModels`.
     func installModels() {
-        if Self.needsInstall(modelState) { installModel() }
+        installModel()
         if config.usesBuiltInCleanup, Self.needsInstall(cleanupModelState) { installCleanupModel() }
     }
 
@@ -241,28 +270,39 @@ final class DictationController: ObservableObject {
             }
         }
         anchor = target?.anchor
-        guard let engine else {
-            if modelState == .loading { return fail("The speech model is still loading") }
-            return fail(downloadProgress != nil ? "Imla's models are still downloading" : "Click here to set up Imla's speech model",
-                        opensSettings: true)
-        }
         level = 0
         preview = ""
         startedAt = Date()
         do {
-            let stream = try engine.startStream(phrases: config.boostTerms)
-            if config.liveTranscript { stream.onPartial = { [weak self] text in
-                DispatchQueue.main.async { if self?.phase == .listening { self?.preview = text } }
-            } }
-            self.stream = stream
+            let session: any RecognitionSession
+            if config.speechEngine == .openAICompatible {
+                do {
+                    session = try BatchTranscription(client: TranscriptionClient(endpoint: config.transcriptionURL,
+                        model: config.transcriptionModel, prompt: config.transcriptionPrompt))
+                } catch {
+                    return fail(error.localizedDescription, opensSettings: true)
+                }
+            } else {
+                guard let engine else {
+                    if modelState == .loading { return fail("The speech model is still loading") }
+                    return fail(downloadProgress != nil ? "Imla's models are still downloading" : "Click here to set up Imla's speech model",
+                                opensSettings: true)
+                }
+                let stream = try engine.startStream(phrases: config.boostTerms)
+                if config.liveTranscript { stream.onPartial = { [weak self] text in
+                    DispatchQueue.main.async { if self?.phase == .listening { self?.preview = text } }
+                } }
+                session = stream
+            }
+            recognition = session
             try recorder.start { [weak self] samples, level in
-                // Decoding runs on the engine's queue; only the level goes to the main thread.
-                stream.push(samples)
+                // Recognition consumes audio off the main thread; only the level goes to the UI.
+                session.push(samples)
                 DispatchQueue.main.async { if self?.phase == .listening { self?.level = level } }
             }
         } catch {
-            stream?.cancel()
-            stream = nil
+            recognition?.cancel()
+            recognition = nil
             return fail(error.localizedDescription)
         }
         phase = .listening
@@ -271,29 +311,29 @@ final class DictationController: ObservableObject {
     }
 
     func stop() {
-        guard phase == .listening, let stream else { return }
+        guard phase == .listening, let recognition else { return }
         recorder.stop()
         if config.playSounds { NSSound(named: "Pop")?.play() }
-        self.stream = nil
+        self.recognition = nil
         phase = .transcribing
         let stoppedAt = Date()
         let seconds = stoppedAt.timeIntervalSince(startedAt)
-        work = Task { await self.complete(stream, seconds: seconds, stoppedAt: stoppedAt) }
+        work = Task { await self.complete(recognition, seconds: seconds, stoppedAt: stoppedAt) }
     }
 
     func cancel() {
         HotkeyCenter.shared.unregister(Self.cancelHotkey)
         guard phase.isBusy else { return }
         if phase == .listening { recorder.stop() }
-        stream?.cancel()
-        stream = nil
+        recognition?.cancel()
+        recognition = nil
         work?.cancel()
         phase = .idle
     }
 
-    private func complete(_ stream: NemotronStream, seconds: TimeInterval, stoppedAt: Date) async {
+    private func complete(_ recognition: any RecognitionSession, seconds: TimeInterval, stoppedAt: Date) async {
         do {
-            let raw = try await stream.finish().trimmingCharacters(in: .whitespacesAndNewlines)
+            let raw = try await recognition.finish().trimmingCharacters(in: .whitespacesAndNewlines)
             let transcribed = Date().timeIntervalSince(stoppedAt)
             try Task.checkCancellation()
             guard !raw.isEmpty else { return finishQuietly() }
@@ -331,9 +371,9 @@ final class DictationController: ObservableObject {
             updateHistory(item)
             phase = .done(notice: notice)
             scheduleHide(after: notice == nil ? 0.7 : 4)
-        } catch is CancellationError {
-            phase = .idle
         } catch {
+            // Cancel already reset the phase. This task may finish during the next dictation.
+            guard !Task.isCancelled else { return }
             fail(error.localizedDescription)
         }
     }

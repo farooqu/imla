@@ -116,7 +116,9 @@ struct OverlayView: View {
     static let previewWidth: CGFloat = 240
 
     /// With the live transcript on, it replaces the bars while you speak; the bars come back to show processing.
-    private var live: Bool { controller.config.liveTranscript && model.phase == .listening }
+    private var live: Bool {
+        controller.config.speechEngine == .local && controller.config.liveTranscript && model.phase == .listening
+    }
 
     var body: some View {
         HStack(spacing: 10) {

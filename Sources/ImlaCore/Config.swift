@@ -38,6 +38,11 @@ public struct Hotkey: Codable, Hashable {
     public static let `default` = Hotkey(keyCode: 49, modifiers: 0x1000 | 0x0800)
 }
 
+public enum SpeechEngine: String, Codable {
+    case local
+    case openAICompatible
+}
+
 /// Which model polishes the transcript.
 public enum CleanupEngine: String, Codable, CaseIterable {
     /// S1-mini, in process.
@@ -73,6 +78,10 @@ public enum CleanupStyle: String, Codable, CaseIterable {
 }
 
 public struct ImlaConfig: Codable, Equatable {
+    public var speechEngine = SpeechEngine.local
+    public var transcriptionURL = ""
+    public var transcriptionModel = ""
+    public var transcriptionPrompt = ""
     public var openAIURL = ""
     public var openAIModel = ""
     public var llmCleanup = true
@@ -91,6 +100,10 @@ public struct ImlaConfig: Codable, Equatable {
         // Tolerate missing keys so new settings don't reset existing files.
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = ImlaConfig()
+        speechEngine = (try? c.decodeIfPresent(SpeechEngine.self, forKey: .speechEngine)) ?? d.speechEngine
+        transcriptionURL = try c.decodeIfPresent(String.self, forKey: .transcriptionURL) ?? d.transcriptionURL
+        transcriptionModel = try c.decodeIfPresent(String.self, forKey: .transcriptionModel) ?? d.transcriptionModel
+        transcriptionPrompt = try c.decodeIfPresent(String.self, forKey: .transcriptionPrompt) ?? d.transcriptionPrompt
         openAIURL = try c.decodeIfPresent(String.self, forKey: .openAIURL) ?? d.openAIURL
         openAIModel = try c.decodeIfPresent(String.self, forKey: .openAIModel) ?? d.openAIModel
         llmCleanup = try c.decodeIfPresent(Bool.self, forKey: .llmCleanup) ?? d.llmCleanup

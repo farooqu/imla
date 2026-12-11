@@ -6,8 +6,8 @@
 
 <p align="center">
   <b>Dictation that keeps up with you.</b><br>
-  Imla transcribes while you speak, so when you stop, the text is already there:<br>
-  cleaned up and pasted in about a tenth of a second. Private and on-device, for macOS.
+  With on-device recognition, Imla transcribes while you speak, then cleans up and pastes<br>
+  in about a tenth of a second. Private by default, for macOS.
 </p>
 
 <p align="center">
@@ -18,11 +18,11 @@
 
 *Imlāʾ* (إملاء) is Arabic for dictation: a scholar speaks, and the scribe writes down every word.
 
-- **Instant:** speech recognition streams. Imla transcribes as you talk instead of after you stop, so the final words are ready about 30 ms after you finish, and cleanup adds about 50 ms.
+- **Instant:** local speech recognition streams. Imla transcribes as you talk instead of after you stop, so the final words are ready about 30 ms after you finish, and cleanup adds about 50 ms.
 - **Clean:** fillers, stutters, and self-corrections ("Friday, actually make that Thursday") are cleaned up before the text is pasted, and "new paragraph" starts one.
 - **Your words:** a vocabulary of names and jargon steers recognition toward them and fixes the usual misspellings.
 - **Back where you started:** the text goes into the field you were typing in when you started, even if something else took focus while you talked.
-- **Private by default:** speech recognition (NVIDIA's Nemotron Speech Streaming English 0.6B) and cleanup ("S1-mini" by "Superwhisper") run on your Mac's GPU. You can also choose an OpenAI-compatible server for cleanup.
+- **Private by default:** speech recognition (NVIDIA's Nemotron Speech Streaming English 0.6B) and cleanup ("S1-mini" by "Superwhisper") run on your Mac's GPU. You can choose an OpenAI-compatible server for either step, independently.
 
 ## Install
 
@@ -55,7 +55,7 @@ macOS remembers this, and updates don't ask again: Sparkle installs them without
 
 Click into a text field before you start: Imla won't start without one. Apps that don't report what has focus, such as Chrome, are allowed.
 
-A small pill under the caret shows what's happening by colour: gray bars follow your voice while you speak, blue while transcribing, purple while cleaning up, green when done. Turn on **Show live transcript** in Settings to see the words scroll by instead of the bars while you speak. Otherwise, words appear in the pill only when something needs your attention.
+A small pill under the caret shows what's happening by colour: gray bars follow your voice while you speak, blue while transcribing, purple while cleaning up, green when done. With local speech recognition, turn on **Show live transcript** in Settings to see the words scroll by instead of the bars while you speak. Otherwise, words appear in the pill only when something needs your attention.
 
 ### Where your text goes
 
@@ -69,9 +69,13 @@ If Imla can't paste, the text is never lost or typed into the wrong place:
 
 ### Use Bifrost or another OpenAI-compatible gateway
 
+For speech-to-text, go to **Settings → Speech recognition** and select **OpenAI-compatible**. Enter the full endpoint URL (for example, `https://gateway.example/v1/audio/transcriptions`) and the gateway's model ID. Add a prompt if your model uses one. If the server requires authentication, enter an API key and click **Save Key**. Imla stores it in macOS Keychain for that endpoint, separately from cleanup keys.
+
+Imla doesn't download or load Nemotron in this mode. It sends one WAV recording to the endpoint when you stop, so there's no live transcript and the wait before pasting includes upload and server processing. Remote dictations are limited to 10 minutes. If the server is unreachable, Imla reports the error and doesn't paste or retry the recording. Choose **Local** for offline dictation.
+
 In **Settings → Cleanup**, turn on **Polish with LLM** and select **OpenAI-compatible**. Enter the gateway's base URL (include `/v1` if required) and the model ID that gateway accepts. If it requires authentication, enter an API key and click **Save Key**. Imla stores the key in macOS Keychain for that URL. **Check model** sends a sample text request without using your dictation.
 
-Speech recognition stays on the Mac. The cleanup server gets transcript text, the vocabulary glossary, and the target app's name, but no audio. If cleanup fails or times out, Imla uses the locally rule-cleaned text.
+The cleanup server gets transcript text, the vocabulary glossary, and the target app's name, but no audio. If cleanup fails or times out, Imla uses the locally rule-cleaned text.
 
 If you previously selected Ollama cleanup, Imla returns to **Built-in**. To keep using Ollama on this Mac, select **OpenAI-compatible** and enter `http://localhost:11434/v1` and your model ID. Servers on other machines require HTTPS.
 
@@ -83,7 +87,7 @@ Add names, jargon, and abbreviations in Settings → Vocabulary, or in `~/Librar
 { "term": "Kubernetes", "soundsLike": ["cooper netties"] }
 ```
 
-- Every term biases the decoder toward it while you speak.
+- With local speech recognition, every term biases the decoder toward it while you speak.
 - **Sounds like** lists what recognition writes instead. Each is replaced with the term as a whole word, ignoring case.
 - With OpenAI-compatible cleanup, every term is given to the model as a glossary.
 
@@ -103,8 +107,8 @@ Turning off **Polish with LLM**, or choosing a different cleanup backend, unload
 
 ## How it works
 
-1. Microphone audio is converted to 16 kHz mono and decoded by Nemotron as you speak, so recognition is nearly done when you stop.
-2. Every vocabulary term biases Nemotron's decoder toward it (RNNT phrase boosting).
+1. Microphone audio is converted to 16 kHz mono. Nemotron decodes it as you speak, or Imla sends it as one WAV file after you stop if you chose server recognition.
+2. With Nemotron, every vocabulary term biases the decoder toward it (RNNT phrase boosting).
 3. Rule-based cleanup replaces "sounds like" spellings with their terms and drops fillers (um, uh) and immediately repeated words.
 4. With **Polish with LLM** on, the cleanup model removes remaining fillers, keeps only the corrected version when you backtrack ("Friday, actually make that Thursday"), turns "new paragraph" into a break, and adds punctuation. S1-mini writes numbers as digits and may add paragraph breaks to long dictations. Its **Style** setting picks the register, from Casual (all lowercase) to Formal (no contractions), and dictations into Mail or Outlook get email layout: a greeting and sign-off you say go on their own lines. History shows which style each dictation used. If cleanup fails or returns something that isn't a cleanup (such as an answer to a question you dictated), the rule-cleaned text is used.
 5. The text is pasted where you started; see [Where your text goes](#where-your-text-goes).

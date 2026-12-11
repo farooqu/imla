@@ -88,49 +88,16 @@ public struct OpenAIClient {
     public let model: String
 
     public init(baseURL: String, model: String) throws {
-        let address = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let parts = URLComponents(string: address), let host = parts.host, !host.isEmpty,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              let url = parts.url,
-              parts.scheme == "https" || (parts.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)) else {
+        guard let url = OpenAIEndpoint.url(baseURL) else {
             throw Self.failure("Enter an HTTPS base URL, or an HTTP URL on this Mac.")
         }
         self.baseURL = url
         self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // Scope the credential to the configured endpoint so changing the URL cannot send its key elsewhere.
-    private var keyQuery: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Imla OpenAI Cleanup",
-         kSecAttrAccount as String: baseURL.absoluteString]
-    }
-
-    public func saveAPIKey(_ key: String) throws {
-        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        let status: OSStatus
-        if key.isEmpty {
-            status = SecItemDelete(keyQuery as CFDictionary)
-            if status == errSecItemNotFound { return }
-        } else {
-            let attributes = [kSecValueData as String: Data(key.utf8)]
-            let update = SecItemUpdate(keyQuery as CFDictionary, attributes as CFDictionary)
-            status = update == errSecItemNotFound
-                ? SecItemAdd(keyQuery.merging(attributes) { _, new in new } as CFDictionary, nil) : update
-        }
-        guard status == errSecSuccess else { throw Self.failure("Couldn’t update the API key in Keychain (\(status)).") }
-    }
-
-    public func apiKey() throws -> String {
-        var query = keyQuery
-        query[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return "" }
-        guard status == errSecSuccess, let data = result as? Data, let key = String(data: data, encoding: .utf8) else {
-            throw Self.failure("Couldn’t read the API key from Keychain (\(status)).")
-        }
-        return key
-    }
+    private var credential: EndpointCredential { EndpointCredential(service: "Imla OpenAI Cleanup", url: baseURL) }
+    public func saveAPIKey(_ key: String) throws { try credential.save(key) }
+    public func apiKey() throws -> String { try credential.read() }
 
     public func complete(system: String, user: String, apiKey: String, session: URLSession = .shared) async throws -> String {
         guard !model.isEmpty else { throw Self.failure("Enter a model name.") }
@@ -164,10 +131,63 @@ public struct OpenAIClient {
     private static func failure(_ message: String) -> NSError {
         NSError(domain: "Imla.OpenAI", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
+}
 
-    // A redirect must not forward dictated text to a server the user didn't configure.
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest) async -> URLRequest? { nil }
+enum OpenAIEndpoint {
+    static func url(_ address: String) -> URL? {
+        guard let parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = parts.host, !host.isEmpty,
+              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
+              parts.scheme == "https" || (parts.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)) else {
+            return nil
+        }
+        return parts.url
+    }
+}
+
+// Dictation data and credentials must stay with the endpoint the user chose.
+final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
+}
+
+struct EndpointCredential {
+    let service: String
+    let url: URL
+
+    private var keyQuery: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: url.absoluteString]
+    }
+
+    func save(_ key: String) throws {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let status: OSStatus
+        if key.isEmpty {
+            status = SecItemDelete(keyQuery as CFDictionary)
+            if status == errSecItemNotFound { return }
+        } else {
+            let attributes = [kSecValueData as String: Data(key.utf8)]
+            let update = SecItemUpdate(keyQuery as CFDictionary, attributes as CFDictionary)
+            status = update == errSecItemNotFound
+                ? SecItemAdd(keyQuery.merging(attributes) { _, new in new } as CFDictionary, nil) : update
+        }
+        guard status == errSecSuccess else { throw failure("Couldn’t update the API key in Keychain (\(status)).") }
+    }
+
+    func read() throws -> String {
+        var query = keyQuery
+        query[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return "" }
+        guard status == errSecSuccess, let data = result as? Data, let key = String(data: data, encoding: .utf8) else {
+            throw failure("Couldn’t read the API key from Keychain (\(status)).")
+        }
+        return key
+    }
+
+    private func failure(_ message: String) -> NSError {
+        NSError(domain: "Imla.Keychain", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }

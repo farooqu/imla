@@ -25,7 +25,9 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Imla transcribes your voice on this Mac while you dictate.</string>
+	<string>Imla uses the microphone while you dictate. Audio stays on this Mac unless you choose a speech recognition server.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Imla connects to your speech recognition server if you configure one on your local network.</string>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
 	<key>SUEnableAutomaticChecks</key>

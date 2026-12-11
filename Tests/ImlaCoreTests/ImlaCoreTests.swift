@@ -36,6 +36,7 @@ import Testing
     #expect(config.vocabulary.isEmpty)
     #expect(config.openAIURL.isEmpty && config.openAIModel.isEmpty)
     #expect(ImlaConfig().vocabulary.isEmpty && ImlaConfig().openAIModel.isEmpty)
+    #expect(config.speechEngine == .local && config.transcriptionURL.isEmpty && config.transcriptionModel.isEmpty)
 }
 
 @Test func openAICleanupUsesGatewayPathAndBearerAndRejectsTruncation() async throws {
@@ -67,6 +68,62 @@ private final class CleanupGatewayStub: URLProtocol {
                                        headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+@Test func transcriptionPostsWaveToConfiguredPathAndDecodesText() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [TranscriptionGatewayStub.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    let client = try TranscriptionClient(endpoint: "https://gateway.example/llm/v1/audio/transcriptions",
+                                         model: "work-laptop-asr/qwen3-asr-0.6b", prompt: "Imla, Montréal")
+    let text = try await client.transcribe([-0.5, 0.25, 1.1], apiKey: "speech-test-key", session: session)
+    #expect(text == "Imla in Montréal.")
+    await #expect {
+        try await client.transcribe([0], apiKey: "wrong-key", session: session)
+    } throws: { error in
+        error.localizedDescription.contains("HTTP 401")
+    }
+}
+
+private final class TranscriptionGatewayStub: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let authorized = request.value(forHTTPHeaderField: "Authorization") == "Bearer speech-test-key"
+        let type = request.value(forHTTPHeaderField: "Content-Type") ?? ""
+        let boundary = String(type.dropFirst("multipart/form-data; boundary=".count))
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            while true {
+                let n = stream.read(&buffer, maxLength: 1024)
+                if n <= 0 { break }
+                body.append(contentsOf: buffer.prefix(n))
+            }
+        }
+        let field = "--\(boundary)\r\nContent-Disposition: form-data; name="
+        var expected = Data((field + "\"model\"\r\n\r\nwork-laptop-asr/qwen3-asr-0.6b\r\n"
+            + field + "\"prompt\"\r\n\r\nImla, Montréal\r\n"
+            + field + "\"file\"; filename=\"dictation.wav\"\r\nContent-Type: audio/wav\r\n\r\n").utf8)
+        // 6 bytes of PCM: −16384, 8192, 32767, with a 42-byte RIFF chunk size.
+        expected.append(contentsOf: [82, 73, 70, 70, 42, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32,
+                                     16, 0, 0, 0, 1, 0, 1, 0, 128, 62, 0, 0, 0, 125, 0, 0, 2, 0, 16, 0,
+                                     100, 97, 116, 97, 6, 0, 0, 0, 0, 192, 0, 32, 255, 127])
+        expected.append(contentsOf: "\r\n--\(boundary)--\r\n".utf8)
+        let valid = request.httpMethod == "POST" && request.url?.path == "/llm/v1/audio/transcriptions"
+            && type.hasPrefix("multipart/form-data; boundary=") && !boundary.isEmpty && body == expected
+        let response = HTTPURLResponse(url: request.url!, statusCode: !authorized ? 401 : valid ? 200 : 422,
+                                       httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(#"{"text":"Imla in Montréal."}"#.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
 

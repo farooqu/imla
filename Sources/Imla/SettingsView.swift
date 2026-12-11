@@ -39,8 +39,8 @@ private struct ModelSetupBanner: View {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.down.circle.fill").font(.title).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Download the models to start dictating").font(.headline)
-                        Text("Speech recognition and cleanup run on this Mac, so Imla needs them once.")
+                        Text("Download the selected local models").font(.headline)
+                        Text("Imla keeps local models in shared caches.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -60,6 +60,8 @@ private struct GeneralTab: View {
     @ObservedObject var controller: DictationController
     @ViewState private var openAIStatus: String?
     @ViewState private var apiKeyDraft = ""
+    @ViewState private var transcriptionKeyStatus: String?
+    @ViewState private var transcriptionKeyDraft = ""
     @ViewState private var trusted = Paster.canPaste
     @ViewState private var mic = AVCaptureDevice.authorizationStatus(for: .audio)
 
@@ -82,15 +84,44 @@ private struct GeneralTab: View {
                 Text("Tap to start and tap again to finish, or hold while you talk. Esc cancels.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Play sounds", isOn: $controller.config.playSounds)
-                Toggle("Show live transcript instead of the waveform", isOn: $controller.config.liveTranscript)
             }
             Section("Speech recognition") {
-                LabeledContent("Nemotron Speech Streaming English 0.6B") {
-                    ModelStatus(state: controller.modelState, url: NemotronModel.url,
-                                downloadBytes: NemotronModel.downloadBytes, install: controller.installModel)
+                Picker("Backend", selection: $controller.config.speechEngine) {
+                    Text("Local").tag(SpeechEngine.local)
+                    Text("OpenAI-compatible").tag(SpeechEngine.openAICompatible)
                 }
-                Text("Runs on this Mac. The model is kept in NeMo-Speech's shared cache, so other apps using it share one copy.")
-                    .font(.caption).foregroundStyle(.secondary)
+                .pickerStyle(.segmented)
+                .disabled(controller.phase.isBusy)
+                switch controller.config.speechEngine {
+                case .local:
+                    LabeledContent("Nemotron Speech Streaming English 0.6B") {
+                        ModelStatus(state: controller.modelState, url: NemotronModel.url,
+                                    downloadBytes: NemotronModel.downloadBytes, install: controller.installModel)
+                    }
+                    Text("Runs on this Mac. The model is kept in NeMo-Speech's shared cache, so other apps using it share one copy.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Show live transcript instead of the waveform", isOn: $controller.config.liveTranscript)
+                case .openAICompatible:
+                    TextField("Endpoint URL", text: $controller.config.transcriptionURL,
+                              prompt: Text("https://gateway.example/v1/audio/transcriptions"))
+                        .onChange(of: controller.config.transcriptionURL) {
+                            transcriptionKeyDraft = ""
+                            transcriptionKeyStatus = nil
+                        }
+                    TextField("Model", text: $controller.config.transcriptionModel, prompt: Text("Provider model ID"))
+                    TextField("Prompt", text: $controller.config.transcriptionPrompt, prompt: Text("Optional"))
+                    SecureField("API key", text: $transcriptionKeyDraft, prompt: Text("Stored in Keychain"))
+                    HStack {
+                        Button("Save Key") { saveTranscriptionKey(transcriptionKeyDraft) }
+                            .disabled(transcriptionKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Remove Key") { saveTranscriptionKey("") }
+                    }
+                    if let transcriptionKeyStatus {
+                        Text(transcriptionKeyStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("Imla sends microphone audio to this endpoint when you stop. Live words are unavailable. Choose Local to dictate offline.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Cleanup") {
                 Toggle("Polish with LLM: remove fillers and apply self-corrections", isOn: $controller.config.llmCleanup)
@@ -128,7 +159,7 @@ private struct GeneralTab: View {
                         Button("Remove Key") { saveOpenAIKey("") }
                     }
                     StatusRow(label: "Check model", status: openAIStatus) { await checkOpenAI() }
-                    Text("Cleanup sends transcript text, vocabulary, and the target app name to this server. Audio stays on this Mac.")
+                    Text("Cleanup sends transcript text, vocabulary, and the target app name to this server. It doesn't send audio.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -150,6 +181,17 @@ private struct GeneralTab: View {
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
             trusted = Paster.canPaste
             mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        }
+    }
+
+    private func saveTranscriptionKey(_ key: String) {
+        do {
+            let c = controller.config
+            try TranscriptionClient(endpoint: c.transcriptionURL, model: c.transcriptionModel).saveAPIKey(key)
+            transcriptionKeyDraft = ""
+            transcriptionKeyStatus = key.isEmpty ? "Key removed" : "Key saved in Keychain"
+        } catch {
+            transcriptionKeyStatus = error.localizedDescription
         }
     }
 

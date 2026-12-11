@@ -7,15 +7,17 @@ import SwiftUI
 struct WelcomeView: View {
     @ObservedObject var controller: DictationController
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openWindow) private var openWindow
     @ViewState private var mic = AVCaptureDevice.authorizationStatus(for: .audio)
     @ViewState private var trusted = Paster.canPaste
 
     static let doneKey = "welcomeDone"
 
     /// Shown at launch until it's finished or skipped once, and only while something is still missing.
-    static var isNeeded: Bool {
+    static func isNeeded(config: ImlaConfig) -> Bool {
         !UserDefaults.standard.bool(forKey: doneKey)
-            && (!NemotronModel.isInstalled() || AVCaptureDevice.authorizationStatus(for: .audio) != .authorized || !Paster.canPaste)
+            && ((config.speechEngine == .local && !NemotronModel.isInstalled())
+                || AVCaptureDevice.authorizationStatus(for: .audio) != .authorized || !Paster.canPaste)
     }
 
     private var modelsReady: Bool { controller.missingModels.isEmpty && controller.downloadProgress == nil }
@@ -32,7 +34,7 @@ struct WelcomeView: View {
             }
 
             Step(number: 1, title: "Microphone",
-                 detail: "Imla listens only between pressing the shortcut and finishing. Speech is transcribed on this Mac; the audio is never saved or sent anywhere.",
+                 detail: "Imla listens only while you dictate. Audio stays on this Mac unless you choose a speech recognition server in Settings.",
                  done: mic == .authorized) {
                 if mic == .notDetermined {
                     Button("Allow Microphone") {
@@ -57,7 +59,7 @@ struct WelcomeView: View {
             }
 
             Step(number: 3, title: "Models",
-                 detail: "Speech recognition and cleanup run on this Mac. Download them once; they stay in shared caches other apps can use too.",
+                 detail: "Download the models you use on this Mac, or choose a speech recognition server in Settings.",
                  done: modelsReady) {
                 if let progress = controller.downloadProgress {
                     ProgressView(value: progress) { Text("Downloading… \(Int(progress * 100))%").font(.caption) }
@@ -70,6 +72,10 @@ struct WelcomeView: View {
             }
 
             HStack {
+                Button("Open Settings") {
+                    dismissWindow(id: "welcome")
+                    openWindow(id: "settings")
+                }
                 Spacer()
                 let ready = mic == .authorized && trusted && modelsReady
                 Button(ready ? "Start Dictating" : "Finish Later") {
