@@ -117,7 +117,7 @@ struct OverlayView: View {
 
     /// With the live transcript on, it replaces the bars while you speak; the bars come back to show processing.
     private var live: Bool {
-        controller.config.speechEngine == .local && controller.config.liveTranscript && model.phase == .listening
+        controller.config.liveTranscript && model.phase == .listening
     }
 
     var body: some View {

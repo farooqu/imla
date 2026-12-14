@@ -38,18 +38,6 @@ public struct Hotkey: Codable, Hashable {
     public static let `default` = Hotkey(keyCode: 49, modifiers: 0x1000 | 0x0800)
 }
 
-public enum SpeechEngine: String, Codable {
-    case local
-    case openAICompatible
-}
-
-/// Which model polishes the transcript.
-public enum CleanupEngine: String, Codable, CaseIterable {
-    /// S1-mini, in process.
-    case builtIn
-    case openAICompatible
-}
-
 /// S1-mini's trained registers, from least to most formal.
 public enum CleanupStyle: String, Codable, CaseIterable {
     case casual
@@ -78,14 +66,7 @@ public enum CleanupStyle: String, Codable, CaseIterable {
 }
 
 public struct ImlaConfig: Codable, Equatable {
-    public var speechEngine = SpeechEngine.local
-    public var transcriptionURL = ""
-    public var transcriptionModel = ""
-    public var transcriptionPrompt = ""
-    public var openAIURL = ""
-    public var openAIModel = ""
     public var llmCleanup = true
-    public var cleanupEngine = CleanupEngine.builtIn
     /// The register S1-mini writes in.
     public var cleanupStyle = CleanupStyle.semiFormal
     public var hotkey = Hotkey.default
@@ -100,24 +81,13 @@ public struct ImlaConfig: Codable, Equatable {
         // Tolerate missing keys so new settings don't reset existing files.
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = ImlaConfig()
-        speechEngine = (try? c.decodeIfPresent(SpeechEngine.self, forKey: .speechEngine)) ?? d.speechEngine
-        transcriptionURL = try c.decodeIfPresent(String.self, forKey: .transcriptionURL) ?? d.transcriptionURL
-        transcriptionModel = try c.decodeIfPresent(String.self, forKey: .transcriptionModel) ?? d.transcriptionModel
-        transcriptionPrompt = try c.decodeIfPresent(String.self, forKey: .transcriptionPrompt) ?? d.transcriptionPrompt
-        openAIURL = try c.decodeIfPresent(String.self, forKey: .openAIURL) ?? d.openAIURL
-        openAIModel = try c.decodeIfPresent(String.self, forKey: .openAIModel) ?? d.openAIModel
         llmCleanup = try c.decodeIfPresent(Bool.self, forKey: .llmCleanup) ?? d.llmCleanup
-        // Retired engines fall back to local cleanup rather than forwarding to an unconfigured server.
-        cleanupEngine = (try? c.decodeIfPresent(CleanupEngine.self, forKey: .cleanupEngine)) ?? d.cleanupEngine
         cleanupStyle = (try? c.decodeIfPresent(CleanupStyle.self, forKey: .cleanupStyle)) ?? d.cleanupStyle
         hotkey = try c.decodeIfPresent(Hotkey.self, forKey: .hotkey) ?? d.hotkey
         playSounds = try c.decodeIfPresent(Bool.self, forKey: .playSounds) ?? d.playSounds
         liveTranscript = try c.decodeIfPresent(Bool.self, forKey: .liveTranscript) ?? d.liveTranscript
         vocabulary = try c.decodeIfPresent([VocabularyEntry].self, forKey: .vocabulary) ?? d.vocabulary
     }
-
-    /// Whether S1-mini should be loaded.
-    public var usesBuiltInCleanup: Bool { llmCleanup && cleanupEngine == .builtIn }
 
     /// Phrases the Nemotron decoder is biased toward.
     public var boostTerms: [String] {

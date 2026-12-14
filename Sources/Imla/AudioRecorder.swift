@@ -17,7 +17,7 @@ final class AudioRecorder {
               let converter = AVAudioConverter(from: inFormat, to: outFormat) else { throw NoMicrophone() }
         let outFormat = outFormat
         let ratio = outFormat.sampleRate / inFormat.sampleRate
-        // ~100 ms buffers keep latency low without flooding the socket.
+        // ~100 ms buffers keep latency low.
         input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(inFormat.sampleRate / 10), format: inFormat) { buffer, _ in
             let level = Self.level(buffer)
             let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64

@@ -39,7 +39,7 @@ private struct ModelSetupBanner: View {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.down.circle.fill").font(.title).foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Download the selected local models").font(.headline)
+                        Text("Download models for offline dictation").font(.headline)
                         Text("Imla keeps local models in shared caches.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -58,10 +58,6 @@ private struct ModelSetupBanner: View {
 
 private struct GeneralTab: View {
     @ObservedObject var controller: DictationController
-    @ViewState private var openAIStatus: String?
-    @ViewState private var apiKeyDraft = ""
-    @ViewState private var transcriptionKeyStatus: String?
-    @ViewState private var transcriptionKeyDraft = ""
     @ViewState private var trusted = Paster.canPaste
     @ViewState private var mic = AVCaptureDevice.authorizationStatus(for: .audio)
 
@@ -86,82 +82,30 @@ private struct GeneralTab: View {
                 Toggle("Play sounds", isOn: $controller.config.playSounds)
             }
             Section("Speech recognition") {
-                Picker("Backend", selection: $controller.config.speechEngine) {
-                    Text("Local").tag(SpeechEngine.local)
-                    Text("OpenAI-compatible").tag(SpeechEngine.openAICompatible)
+                LabeledContent("Nemotron Speech Streaming English 0.6B") {
+                    ModelStatus(state: controller.modelState, url: NemotronModel.url,
+                                downloadBytes: NemotronModel.downloadBytes, install: controller.installModel)
                 }
-                .pickerStyle(.segmented)
-                .disabled(controller.phase.isBusy)
-                switch controller.config.speechEngine {
-                case .local:
-                    LabeledContent("Nemotron Speech Streaming English 0.6B") {
-                        ModelStatus(state: controller.modelState, url: NemotronModel.url,
-                                    downloadBytes: NemotronModel.downloadBytes, install: controller.installModel)
-                    }
-                    Text("Runs on this Mac. The model is kept in NeMo-Speech's shared cache, so other apps using it share one copy.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Toggle("Show live transcript instead of the waveform", isOn: $controller.config.liveTranscript)
-                case .openAICompatible:
-                    TextField("Endpoint URL", text: $controller.config.transcriptionURL,
-                              prompt: Text("https://gateway.example/v1/audio/transcriptions"))
-                        .onChange(of: controller.config.transcriptionURL) {
-                            transcriptionKeyDraft = ""
-                            transcriptionKeyStatus = nil
-                        }
-                    TextField("Model", text: $controller.config.transcriptionModel, prompt: Text("Provider model ID"))
-                    TextField("Prompt", text: $controller.config.transcriptionPrompt, prompt: Text("Optional"))
-                    SecureField("API key", text: $transcriptionKeyDraft, prompt: Text("Stored in Keychain"))
-                    HStack {
-                        Button("Save Key") { saveTranscriptionKey(transcriptionKeyDraft) }
-                            .disabled(transcriptionKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button("Remove Key") { saveTranscriptionKey("") }
-                    }
-                    if let transcriptionKeyStatus {
-                        Text(transcriptionKeyStatus).font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text("Imla sends microphone audio to this endpoint when you stop. Live words are unavailable. Choose Local to dictate offline.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                Text("Runs on this Mac. The model is kept in NeMo-Speech's shared cache, so other apps using it share one copy.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Show live transcript instead of the waveform", isOn: $controller.config.liveTranscript)
             }
             Section("Cleanup") {
                 Toggle("Polish with LLM: remove fillers and apply self-corrections", isOn: $controller.config.llmCleanup)
-                Picker("Model", selection: $controller.config.cleanupEngine) {
-                    Text("Built-in").tag(CleanupEngine.builtIn)
-                    Text("OpenAI-compatible").tag(CleanupEngine.openAICompatible)
-                }
-                .pickerStyle(.segmented)
-                .disabled(!controller.config.llmCleanup)
-                switch controller.config.cleanupEngine {
-                case .builtIn:
-                    LabeledContent("S1-mini by Superwhisper") {
+                LabeledContent("S1-mini by Superwhisper") {
+                    if controller.config.llmCleanup {
                         ModelStatus(state: controller.cleanupModelState, url: S1MiniModel.url,
                                     downloadBytes: S1MiniModel.downloadBytes, install: controller.installCleanupModel)
+                    } else {
+                        Text("Off").foregroundStyle(.secondary)
                     }
-                    .disabled(!controller.config.llmCleanup)
-                    Picker("Style", selection: $controller.config.cleanupStyle) {
-                        ForEach(CleanupStyle.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .disabled(!controller.config.llmCleanup)
-                    Text("\(controller.config.cleanupStyle.detail) Runs on this Mac. The model is kept in the Hugging Face cache, so other apps using it share one copy.")
-                        .font(.caption).foregroundStyle(.secondary)
-                case .openAICompatible:
-                    TextField("Base URL", text: $controller.config.openAIURL, prompt: Text("https://gateway.example/v1"))
-                        .onChange(of: controller.config.openAIURL) {
-                            apiKeyDraft = ""
-                            openAIStatus = nil
-                        }
-                    TextField("Model", text: $controller.config.openAIModel, prompt: Text("Provider model ID"))
-                        .onChange(of: controller.config.openAIModel) { openAIStatus = nil }
-                    SecureField("API key", text: $apiKeyDraft, prompt: Text("Optional; stored in Keychain"))
-                    HStack {
-                        Button("Save Key") { saveOpenAIKey(apiKeyDraft) }
-                            .disabled(apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        Button("Remove Key") { saveOpenAIKey("") }
-                    }
-                    StatusRow(label: "Check model", status: openAIStatus) { await checkOpenAI() }
-                    Text("Cleanup sends transcript text, vocabulary, and the target app name to this server. It doesn't send audio.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
+                Picker("Style", selection: $controller.config.cleanupStyle) {
+                    ForEach(CleanupStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .disabled(!controller.config.llmCleanup)
+                Text("\(controller.config.cleanupStyle.detail) Runs on this Mac. The model is kept in the Hugging Face cache, so other apps using it share one copy.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Permissions") {
                 LabeledContent("Microphone") {
@@ -181,44 +125,6 @@ private struct GeneralTab: View {
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
             trusted = Paster.canPaste
             mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        }
-    }
-
-    private func saveTranscriptionKey(_ key: String) {
-        do {
-            let c = controller.config
-            try TranscriptionClient(endpoint: c.transcriptionURL, model: c.transcriptionModel).saveAPIKey(key)
-            transcriptionKeyDraft = ""
-            transcriptionKeyStatus = key.isEmpty ? "Key removed" : "Key saved in Keychain"
-        } catch {
-            transcriptionKeyStatus = error.localizedDescription
-        }
-    }
-
-    private func saveOpenAIKey(_ key: String) {
-        do {
-            let c = controller.config
-            try OpenAIClient(baseURL: c.openAIURL, model: c.openAIModel).saveAPIKey(key)
-            apiKeyDraft = ""
-            openAIStatus = key.isEmpty ? "Key removed" : "Key saved in Keychain"
-        } catch {
-            openAIStatus = "⚠️ \(error.localizedDescription)"
-        }
-    }
-
-    private func checkOpenAI() async {
-        let c = controller.config
-        let status: String
-        do {
-            let client = try OpenAIClient(baseURL: c.openAIURL, model: c.openAIModel)
-            _ = try await client.complete(system: "Fix the capitalization and punctuation. Return only the corrected text.",
-                                          user: "ship it friday", apiKey: client.apiKey())
-            status = "✅ Model responded"
-        } catch {
-            status = "⚠️ \(error.localizedDescription)"
-        }
-        if c.openAIURL == controller.config.openAIURL && c.openAIModel == controller.config.openAIModel {
-            openAIStatus = status
         }
     }
 }
@@ -249,21 +155,6 @@ private struct ModelStatus: View {
                 Text(message).font(.caption).foregroundStyle(.red).lineLimit(3).multilineTextAlignment(.trailing)
                 Button("Try Again", action: install)
             }
-        }
-    }
-}
-
-private struct StatusRow: View {
-    let label: String
-    let status: String?
-    let action: () async -> Void
-    @ViewState private var running = false
-
-    var body: some View {
-        HStack {
-            Button(label) { running = true; Task { await action(); running = false } }.disabled(running)
-            if running { ProgressView().controlSize(.small) }
-            if let status { Text(status).font(.callout).foregroundStyle(.secondary).lineLimit(2) }
         }
     }
 }
@@ -324,7 +215,7 @@ private struct VocabularyTab: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Terms you use. Recognition is biased toward every term while you speak. "
-                 + "“Sounds like” spellings are replaced with the term after recognition. External cleanup also gets the whole list.")
+                 + "“Sounds like” spellings are replaced with the term after recognition.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Table($controller.config.vocabulary, selection: $selection) {
                 TableColumn("Term") { $entry in TextField("Term", text: $entry.term) }

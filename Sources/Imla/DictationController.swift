@@ -2,15 +2,6 @@ import AppKit
 import AVFoundation
 import ImlaCore
 
-private protocol RecognitionSession: AnyObject {
-    func push(_ samples: [Float])
-    func finish() async throws -> String
-    func cancel()
-}
-
-extension NemotronStream: RecognitionSession {}
-extension BatchTranscription: RecognitionSession {}
-
 struct HistoryItem: Identifiable, Codable {
     var id = UUID()
     var date = Date()
@@ -72,20 +63,7 @@ final class DictationController: ObservableObject {
             guard config != oldValue else { return }
             try? config.save()
             if config.hotkey != oldValue.hotkey { registerHotkey() }
-            if config.speechEngine != oldValue.speechEngine {
-                if config.speechEngine == .local {
-                    switch modelState {
-                    case .installing: break
-                    default:
-                        modelState = .loading
-                        Task { await loadModel() }
-                    }
-                } else {
-                    modelLoadID = UUID()
-                    engine = nil
-                }
-            }
-            if config.usesBuiltInCleanup != oldValue.usesBuiltInCleanup { Task { await loadCleanupModel() } }
+            if config.llmCleanup != oldValue.llmCleanup { Task { await loadCleanupModel() } }
         }
     }
 
@@ -96,7 +74,7 @@ final class DictationController: ObservableObject {
     private var engine: NemotronEngine?
     private var modelLoadID = UUID()
     private var cleaner: S1MiniEngine?
-    private var recognition: (any RecognitionSession)?
+    private var recognition: NemotronStream?
     private var targetApp: NSRunningApplication?
     private var target: FocusTarget?
     private var startedAt = Date()
@@ -129,7 +107,6 @@ final class DictationController: ObservableObject {
     /// Loads the shared model if it's installed; otherwise Settings offers to download it.
     func loadModel() async {
         modelState = .loading
-        guard config.speechEngine == .local else { return }
         let id = UUID()
         modelLoadID = id
         let url = NemotronModel.url
@@ -145,9 +122,9 @@ final class DictationController: ObservableObject {
         }
     }
 
-    /// Loads S1-mini while it's the cleanup engine and frees it otherwise.
+    /// Loads S1-mini while LLM cleanup is enabled and frees it otherwise.
     func loadCleanupModel() async {
-        guard config.usesBuiltInCleanup else { cleaner = nil; cleanupModelState = .loading; return }
+        guard config.llmCleanup else { cleaner = nil; cleanupModelState = .loading; return }
         guard cleaner == nil else { cleanupModelState = .ready; return }
         cleanupModelState = .loading
         let url = S1MiniModel.url
@@ -156,7 +133,7 @@ final class DictationController: ObservableObject {
             return Result { try S1MiniEngine(model: url) }
         }.value
         // The setting may have changed while it loaded.
-        guard config.usesBuiltInCleanup else { return }
+        guard config.llmCleanup else { return }
         switch result {
         case .success(let loaded?): cleaner = loaded; cleanupModelState = .ready
         case .success(nil): cleanupModelState = .missing
@@ -165,7 +142,6 @@ final class DictationController: ObservableObject {
     }
 
     func installModel() {
-        guard config.speechEngine == .local else { return }
         install(\.modelState, NemotronModel.downloadBytes, NemotronModel.install, then: loadModel)
     }
 
@@ -176,15 +152,15 @@ final class DictationController: ObservableObject {
     /// The models dictation needs that aren't installed, with their download sizes.
     var missingModels: [Int64] {
         var sizes: [Int64] = []
-        if config.speechEngine == .local, Self.needsInstall(modelState) { sizes.append(NemotronModel.downloadBytes) }
-        if config.usesBuiltInCleanup, Self.needsInstall(cleanupModelState) { sizes.append(S1MiniModel.downloadBytes) }
+        if Self.needsInstall(modelState) { sizes.append(NemotronModel.downloadBytes) }
+        if config.llmCleanup, Self.needsInstall(cleanupModelState) { sizes.append(S1MiniModel.downloadBytes) }
         return sizes
     }
 
     /// Downloads every model in `missingModels`.
     func installModels() {
         installModel()
-        if config.usesBuiltInCleanup, Self.needsInstall(cleanupModelState) { installCleanupModel() }
+        if config.llmCleanup, Self.needsInstall(cleanupModelState) { installCleanupModel() }
     }
 
     /// From 0 to 1 across the downloads in progress, by size; nil when nothing is downloading.
@@ -273,31 +249,22 @@ final class DictationController: ObservableObject {
         level = 0
         preview = ""
         startedAt = Date()
+        guard let engine else {
+            if modelState == .loading { return fail("The speech model is still loading") }
+            return fail(downloadProgress != nil ? "Imla's models are still downloading" : "Click here to set up Imla's speech model",
+                        opensSettings: true)
+        }
         do {
-            let session: any RecognitionSession
-            if config.speechEngine == .openAICompatible {
-                do {
-                    session = try BatchTranscription(client: TranscriptionClient(endpoint: config.transcriptionURL,
-                        model: config.transcriptionModel, prompt: config.transcriptionPrompt))
-                } catch {
-                    return fail(error.localizedDescription, opensSettings: true)
-                }
-            } else {
-                guard let engine else {
-                    if modelState == .loading { return fail("The speech model is still loading") }
-                    return fail(downloadProgress != nil ? "Imla's models are still downloading" : "Click here to set up Imla's speech model",
-                                opensSettings: true)
-                }
-                let stream = try engine.startStream(phrases: config.boostTerms)
-                if config.liveTranscript { stream.onPartial = { [weak self] text in
+            let stream = try engine.startStream(phrases: config.boostTerms)
+            if config.liveTranscript {
+                stream.onPartial = { [weak self] text in
                     DispatchQueue.main.async { if self?.phase == .listening { self?.preview = text } }
-                } }
-                session = stream
+                }
             }
-            recognition = session
+            recognition = stream
             try recorder.start { [weak self] samples, level in
                 // Recognition consumes audio off the main thread; only the level goes to the UI.
-                session.push(samples)
+                stream.push(samples)
                 DispatchQueue.main.async { if self?.phase == .listening { self?.level = level } }
             }
         } catch {
@@ -331,7 +298,7 @@ final class DictationController: ObservableObject {
         phase = .idle
     }
 
-    private func complete(_ recognition: any RecognitionSession, seconds: TimeInterval, stoppedAt: Date) async {
+    private func complete(_ recognition: NemotronStream, seconds: TimeInterval, stoppedAt: Date) async {
         do {
             let raw = try await recognition.finish().trimmingCharacters(in: .whitespacesAndNewlines)
             let transcribed = Date().timeIntervalSince(stoppedAt)
@@ -347,7 +314,7 @@ final class DictationController: ObservableObject {
                 let email = S1MiniEngine.emailApps.contains(targetApp?.bundleIdentifier ?? "")
                 if let polished = await polish(text, email: email) {
                     text = polished
-                    if config.cleanupEngine == .builtIn { style = config.cleanupStyle.title + (email ? ", email" : "") }
+                    style = config.cleanupStyle.title + (email ? ", email" : "")
                 }
                 cleanup = Date().timeIntervalSince(cleanupStart)
             }
@@ -380,23 +347,13 @@ final class DictationController: ObservableObject {
 
     /// Returns nil to keep the rule-cleaned text, such as when the model isn't available.
     private func polish(_ text: String, email: Bool) async -> String? {
-        let output: String
         do {
-            switch config.cleanupEngine {
-            case .builtIn:
-                // S1-mini has its own trained prompt; the vocabulary reaches it through recognition and the rules.
-                guard let cleaner, let cleaned = try await cleaner.clean(text, style: config.cleanupStyle, email: email) else { return nil }
-                output = cleaned
-            case .openAICompatible:
-                let client = try OpenAIClient(baseURL: config.openAIURL, model: config.openAIModel)
-                let system = CleanupPrompt.system(vocabulary: config.vocabulary, targetApp: targetApp?.localizedName)
-                output = try await client.complete(system: system, user: CleanupPrompt.user(text), apiKey: client.apiKey())
-            }
+            guard let cleaner, let cleaned = try await cleaner.clean(text, style: config.cleanupStyle, email: email) else { return nil }
+            return CleanupPrompt.accept(cleaned, input: text)
         } catch {
             NSLog("Imla: LLM cleanup failed: \(error.localizedDescription)")
             return nil
         }
-        return CleanupPrompt.accept(output, input: text)
     }
 
     /// Nothing was heard: let the pill go without a message.

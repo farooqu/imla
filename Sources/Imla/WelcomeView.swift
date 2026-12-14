@@ -14,9 +14,9 @@ struct WelcomeView: View {
     static let doneKey = "welcomeDone"
 
     /// Shown at launch until it's finished or skipped once, and only while something is still missing.
-    static func isNeeded(config: ImlaConfig) -> Bool {
+    static func isNeeded() -> Bool {
         !UserDefaults.standard.bool(forKey: doneKey)
-            && ((config.speechEngine == .local && !NemotronModel.isInstalled())
+            && (!NemotronModel.isInstalled()
                 || AVCaptureDevice.authorizationStatus(for: .audio) != .authorized || !Paster.canPaste)
     }
 
@@ -34,7 +34,7 @@ struct WelcomeView: View {
             }
 
             Step(number: 1, title: "Microphone",
-                 detail: "Imla listens only while you dictate. Audio stays on this Mac unless you choose a speech recognition server in Settings.",
+                 detail: "Imla listens only while you dictate. Your audio and transcript stay on this Mac.",
                  done: mic == .authorized) {
                 if mic == .notDetermined {
                     Button("Allow Microphone") {
@@ -59,7 +59,7 @@ struct WelcomeView: View {
             }
 
             Step(number: 3, title: "Models",
-                 detail: "Download the models you use on this Mac, or choose a speech recognition server in Settings.",
+                 detail: "Download the models once to dictate offline.",
                  done: modelsReady) {
                 if let progress = controller.downloadProgress {
                     ProgressView(value: progress) { Text("Downloading… \(Int(progress * 100))%").font(.caption) }

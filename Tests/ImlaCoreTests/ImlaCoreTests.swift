@@ -21,113 +21,47 @@ import Testing
     #expect(CleanupPrompt.accept(answer, input: question) == nil)
 }
 
-@Test func configFallsBackToBuiltInForLegacyOllamaSettings() throws {
+@Test func configPreservesVocabularyWithLegacyOllamaSettings() throws {
     // "boost" is a removed per-term setting; files that still have it must load.
     let json = #"{"cleanupEngine":"ollama","ollamaURL":"http://localhost:11434","ollamaModel":"qwen3:4b","vocabulary":[{"term":"Jira","boost":false},{"term":" jira "},{"term":"MR"}]}"#
     let config = try JSONDecoder().decode(ImlaConfig.self, from: Data(json.utf8))
-    #expect(config.usesBuiltInCleanup)
-    #expect(config.openAIURL.isEmpty && config.openAIModel.isEmpty)
+    #expect(config.llmCleanup)
     #expect(config.boostTerms == ["Jira", "MR"])
 }
 
 @Test func freshConfigHasNoPersonalDefaults() throws {
-    // A new install, and a file written by one, start with no terms and no remote model.
     let config = try JSONDecoder().decode(ImlaConfig.self, from: Data("{}".utf8))
     #expect(config.vocabulary.isEmpty)
-    #expect(config.openAIURL.isEmpty && config.openAIModel.isEmpty)
-    #expect(ImlaConfig().vocabulary.isEmpty && ImlaConfig().openAIModel.isEmpty)
-    #expect(config.speechEngine == .local && config.transcriptionURL.isEmpty && config.transcriptionModel.isEmpty)
+    #expect(ImlaConfig().vocabulary.isEmpty)
 }
 
-@Test func openAICleanupUsesGatewayPathAndBearerAndRejectsTruncation() async throws {
-    let config = URLSessionConfiguration.ephemeral
-    config.protocolClasses = [CleanupGatewayStub.self]
-    let session = URLSession(configuration: config)
-    defer { session.invalidateAndCancel() }
-    let client = try OpenAIClient(baseURL: "https://gateway.example/llm/v1/", model: "local/qwen")
-    let text = try await client.complete(system: "Polish", user: "ship it friday", apiKey: "test-key", session: session)
-    #expect(text == "Ship it Friday.")
-    await #expect {
-        try await client.complete(system: "Polish", user: "ship it friday", apiKey: "truncated-test-key", session: session)
-    } throws: { error in
-        error.localizedDescription == "The model didn’t return a complete text response."
-    }
-}
-
-private final class CleanupGatewayStub: URLProtocol {
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        let auth = request.value(forHTTPHeaderField: "Authorization")
-        let status = request.httpMethod == "POST" && request.url?.path == "/llm/v1/chat/completions"
-            && ["Bearer test-key", "Bearer truncated-test-key"].contains(auth ?? "") ? 200 : 401
-        let finishReason = auth == "Bearer test-key" ? "stop" : "length"
-        let body = #"{"choices":[{"message":{"content":"Ship it Friday."},"finish_reason":"\#(finishReason)"}]}"#
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
-                                       headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
-
-    override func stopLoading() {}
-}
-
-@Test func transcriptionPostsWaveToConfiguredPathAndDecodesText() async throws {
-    let config = URLSessionConfiguration.ephemeral
-    config.protocolClasses = [TranscriptionGatewayStub.self]
-    let session = URLSession(configuration: config)
-    defer { session.invalidateAndCancel() }
-    let client = try TranscriptionClient(endpoint: "https://gateway.example/llm/v1/audio/transcriptions",
-                                         model: "work-laptop-asr/qwen3-asr-0.6b", prompt: "Imla, Montréal")
-    let text = try await client.transcribe([-0.5, 0.25, 1.1], apiKey: "speech-test-key", session: session)
-    #expect(text == "Imla in Montréal.")
-    await #expect {
-        try await client.transcribe([0], apiKey: "wrong-key", session: session)
-    } throws: { error in
-        error.localizedDescription.contains("HTTP 401")
-    }
-}
-
-private final class TranscriptionGatewayStub: URLProtocol {
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        let authorized = request.value(forHTTPHeaderField: "Authorization") == "Bearer speech-test-key"
-        let type = request.value(forHTTPHeaderField: "Content-Type") ?? ""
-        let boundary = String(type.dropFirst("multipart/form-data; boundary=".count))
-        var body = request.httpBody ?? Data()
-        if let stream = request.httpBodyStream {
-            stream.open()
-            defer { stream.close() }
-            var buffer = [UInt8](repeating: 0, count: 1024)
-            while true {
-                let n = stream.read(&buffer, maxLength: 1024)
-                if n <= 0 { break }
-                body.append(contentsOf: buffer.prefix(n))
-            }
+@Test func configIgnoresRetiredOpenAISettingsWithoutResettingPreferences() throws {
+    let json = #"""
+        {
+          "speechEngine": "openAICompatible",
+          "transcriptionURL": "https://speech.example/v1/audio/transcriptions",
+          "transcriptionModel": "speech",
+          "transcriptionPrompt": "Imla",
+          "cleanupEngine": "openAICompatible",
+          "openAIURL": "https://cleanup.example/v1",
+          "openAIModel": "cleanup",
+          "llmCleanup": false,
+          "cleanupStyle": "casual",
+          "liveTranscript": true,
+          "vocabulary": [{"term": "Imla"}]
         }
-        let field = "--\(boundary)\r\nContent-Disposition: form-data; name="
-        var expected = Data((field + "\"model\"\r\n\r\nwork-laptop-asr/qwen3-asr-0.6b\r\n"
-            + field + "\"prompt\"\r\n\r\nImla, Montréal\r\n"
-            + field + "\"file\"; filename=\"dictation.wav\"\r\nContent-Type: audio/wav\r\n\r\n").utf8)
-        // 6 bytes of PCM: −16384, 8192, 32767, with a 42-byte RIFF chunk size.
-        expected.append(contentsOf: [82, 73, 70, 70, 42, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32,
-                                     16, 0, 0, 0, 1, 0, 1, 0, 128, 62, 0, 0, 0, 125, 0, 0, 2, 0, 16, 0,
-                                     100, 97, 116, 97, 6, 0, 0, 0, 0, 192, 0, 32, 255, 127])
-        expected.append(contentsOf: "\r\n--\(boundary)--\r\n".utf8)
-        let valid = request.httpMethod == "POST" && request.url?.path == "/llm/v1/audio/transcriptions"
-            && type.hasPrefix("multipart/form-data; boundary=") && !boundary.isEmpty && body == expected
-        let response = HTTPURLResponse(url: request.url!, statusCode: !authorized ? 401 : valid ? 200 : 422,
-                                       httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(#"{"text":"Imla in Montréal."}"#.utf8))
-        client?.urlProtocolDidFinishLoading(self)
-    }
+        """#
+    let config = try JSONDecoder().decode(ImlaConfig.self, from: Data(json.utf8))
+    #expect(!config.llmCleanup)
+    #expect(config.cleanupStyle == .casual)
+    #expect(config.liveTranscript)
+    #expect(config.boostTerms == ["Imla"])
 
-    override func stopLoading() {}
+    let saved = try JSONEncoder().encode(config)
+    let fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+    let retired = ["speechEngine", "transcriptionURL", "transcriptionModel", "transcriptionPrompt",
+                   "cleanupEngine", "openAIURL", "openAIModel"]
+    #expect(retired.allSatisfy { fields[$0] == nil })
 }
 
 @Test func s1MiniPromptIsTheTrainedFormat() {
