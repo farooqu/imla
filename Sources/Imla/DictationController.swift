@@ -302,10 +302,11 @@ final class DictationController: ObservableObject {
                         opensSettings: true)
         }
         do {
+            let phrases = config.boostTerms { target?.visibleText() ?? "" }
             let session: any RecognitionSession
             switch engine {
             case .nemotron(let engine):
-                let stream = try engine.startStream(phrases: config.boostTerms)
+                let stream = try engine.startStream(phrases: phrases)
                 if config.liveTranscript {
                     stream.onPartial = { [weak self] text in
                         DispatchQueue.main.async { if self?.phase == .listening { self?.preview = text } }
@@ -313,7 +314,7 @@ final class DictationController: ObservableObject {
                 }
                 session = stream
             case .parakeetUnified(let engine):
-                session = engine.startBatch(phrases: config.boostTerms)
+                session = engine.startBatch(phrases: phrases)
             }
             recognition = session
             try recorder.start { [weak self] samples, level in

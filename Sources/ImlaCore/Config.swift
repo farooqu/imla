@@ -114,6 +114,7 @@ public struct ImlaConfig: Codable, Equatable {
     public var playSounds = true
     /// Show the words as they're recognized in the pill, instead of the waveform.
     public var liveTranscript = false
+    public var boostFromWindow = false
     public var vocabulary: [VocabularyEntry] = []
 
     public init() {}
@@ -128,14 +129,35 @@ public struct ImlaConfig: Codable, Equatable {
         hotkey = try c.decodeIfPresent(Hotkey.self, forKey: .hotkey) ?? d.hotkey
         playSounds = try c.decodeIfPresent(Bool.self, forKey: .playSounds) ?? d.playSounds
         liveTranscript = try c.decodeIfPresent(Bool.self, forKey: .liveTranscript) ?? d.liveTranscript
+        boostFromWindow = try c.decodeIfPresent(Bool.self, forKey: .boostFromWindow) ?? d.boostFromWindow
         vocabulary = try c.decodeIfPresent([VocabularyEntry].self, forKey: .vocabulary) ?? d.vocabulary
     }
 
     /// Phrases the selected decoder is biased toward.
-    public var boostTerms: [String] {
+    public func boostTerms(windowText: () -> String = { "" }) -> [String] {
         var seen = Set<String>()
-        return vocabulary.map { $0.term.trimmingCharacters(in: .whitespaces) }
+        let saved = vocabulary.map { $0.term.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+        guard boostFromWindow else { return saved }
+
+        // Prefer distinctive casing (GitHub, HTTP) over title case, which also
+        // catches sentence starts. Repeated long words can be lowercase jargon.
+        var distinctive = [String](), names = [String](), repeated = [String]()
+        var lowercase = Set<String>()
+        for token in windowText().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" }) {
+            guard (3...32).contains(token.count), token.allSatisfy(\.isLetter) else { continue }
+            let key = token.lowercased()
+            guard !seen.contains(key) else { continue }
+            if token.dropFirst().contains(where: \.isUppercase) {
+                distinctive.append(String(token))
+            } else if token.first!.isUppercase {
+                names.append(String(token))
+            } else if token.count >= 8, !lowercase.insert(key).inserted {
+                repeated.append(String(token))
+            } else { continue }
+            seen.insert(key)
+        }
+        return saved + (distinctive + names + repeated).prefix(30)
     }
 
     public static var fileURL: URL {

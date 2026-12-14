@@ -30,7 +30,7 @@
 2. Open Imla. The first time, macOS refuses: it says Apple could not verify that Imla is free of malware, and offers to move it to the Trash. That's expected; see [First launch](#first-launch) below.
 3. The welcome window walks you through setup, saying what each step is for before macOS asks:
    - **Microphone**, to hear you while you dictate.
-   - **Device Control and Data Access** (called **Accessibility** on macOS 26), in System Settings → Privacy & Security. It lets Imla find the field your cursor is in and paste there. macOS describes everything this permission could allow; Imla uses it only to paste.
+   - **Device Control and Data Access** (called **Accessibility** on macOS 26), in System Settings → Privacy & Security. It lets Imla find the field your cursor is in and paste there. Imla also uses it to read visible text if you enable word boosting from the active window.
    - **Models**: download the speech and cleanup models (about 1.2 GB together).
 
 Imla checks for updates daily, downloads them in the background, and restarts into the new version as soon as you're not dictating; **Check for Updates…** in the menu checks now.
@@ -72,6 +72,8 @@ If Imla can't paste, the text is never lost or typed into the wrong place:
 In **Settings → General → Speech recognition**, choose **Nemotron Streaming** for live words or **Parakeet Unified (Q4)** to transcribe the whole dictation when you stop. Both recognize English offline and use your vocabulary during decoding. Click **Download** if the selected model isn't installed. Imla keeps the downloads on disk so you can switch back, but unloads the previous speech model before loading the next one.
 
 ## Vocabulary
+
+Turn on **Settings → Vocabulary → Boost words from the active window** to help either speech model recognize names and technical terms. This is off by default. When you start dictating, Imla checks the visible text the active window exposes through Accessibility, skipping secure fields. It adds up to 30 temporary terms for that dictation. Your saved spellings take priority. Imla doesn't take screenshots or save the window text. If the app doesn't expose text or you haven't granted permission, your saved vocabulary still works.
 
 Add names, jargon, and abbreviations in Settings → Vocabulary, or in `~/Library/Application Support/Imla/config.json`:
 

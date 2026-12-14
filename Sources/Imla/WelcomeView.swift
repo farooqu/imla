@@ -50,12 +50,9 @@ struct WelcomeView: View {
             }
 
             Step(number: 2, title: Paster.permissionName,
-                 detail: "Lets Imla find the text field your cursor is in and paste what you said there. macOS warns that apps with this access can read email, watch the keyboard, and control other apps, because it's one permission for all of that; Imla only finds the cursor and pastes. Turn on Imla in Privacy & Security → \(Paster.permissionName). Without it, dictations are copied to the clipboard instead.",
+                 detail: "Lets Imla find the text field and paste what you said there. If you turn on word boosting from the active window in Vocabulary, Imla also reads visible text when you start dictating. Turn on Imla in Privacy & Security → \(Paster.permissionName). Without it, dictations are copied to the clipboard instead.",
                  done: trusted) {
-                Button("Open System Settings") {
-                    Paster.requestAccessibility()
-                    Paster.openPermissionSettings()
-                }
+                Button("Open System Settings", action: Paster.openPermissionSettings)
             }
 
             Step(number: 3, title: "Models",

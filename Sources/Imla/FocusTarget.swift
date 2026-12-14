@@ -36,6 +36,70 @@ struct FocusTarget {
         return .field(FocusTarget(app: app, window: window, element: focused, anchor: anchor))
     }
 
+    /// Read once before starting recognition. Limit both individual AX calls and
+    /// the walk so a large document or an unresponsive app can't stall startup.
+    func visibleText() -> String {
+        guard let window, app.isActive else { return "" }
+        let deadline = ContinuousClock.now + .milliseconds(35)
+        AXUIElementSetMessagingTimeout(window, 0.008)
+        defer { AXUIElementSetMessagingTimeout(window, 0) }
+        guard let bounds = Self.frame(window) else { return "" }
+        var text = ""
+        var remaining = 4096
+        var nodes = 100
+
+        func visit(_ node: AXUIElement, in clip: CGRect) {
+            guard remaining > 0, nodes > 0, ContinuousClock.now < deadline else { return }
+            nodes -= 1
+            AXUIElementSetMessagingTimeout(node, 0.008)
+            guard let role = Self.value(node, kAXRoleAttribute) as? String else { return }
+            // Skip single-line inputs (including password and search fields)
+            // and their descendants. Read documents only by visible range.
+            if Self.textRoles.contains(role), role != "AXTextArea" { return }
+            if role == "AXTextArea" || role == "AXStaticText" {
+                guard (Self.value(node, kAXSubroleAttribute) as? String) != "AXSecureTextField",
+                      let frame = Self.frame(node), frame.intersects(clip), ContinuousClock.now < deadline else { return }
+                var result: AnyObject?
+                if let visible = Self.axValue(node, kAXVisibleCharacterRangeAttribute) {
+                    var range = CFRange()
+                    guard AXValueGetValue(visible, .cfRange, &range), range.length > 0 else { return }
+                    range.length = min(range.length, remaining)
+                    guard let param = AXValueCreate(.cfRange, &range) else { return }
+                    AXUIElementCopyParameterizedAttributeValue(node, kAXStringForRangeParameterizedAttribute as CFString,
+                                                              param, &result)
+                } else if role == "AXStaticText", clip.contains(frame) {
+                    result = Self.value(node, kAXValueAttribute)
+                }
+                if let string = result as? String {
+                    let part = string.prefix(remaining)
+                    text += " " + part
+                    remaining -= part.count
+                }
+                return
+            }
+            var area = clip
+            if role == "AXScrollArea" {
+                guard let frame = Self.frame(node) else { return }
+                area = clip.intersection(frame)
+                if area.isEmpty { return }
+            }
+            guard nodes > 0 else { return }
+            var children: CFArray?
+            for attribute in [kAXVisibleChildrenAttribute, kAXChildrenAttribute] {
+                guard ContinuousClock.now < deadline else { return }
+                if AXUIElementCopyAttributeValues(node, attribute as CFString, 0, nodes, &children) == .success {
+                    break
+                }
+            }
+            for child in children as? [AXUIElement] ?? [] {
+                guard nodes > 0, remaining > 0, ContinuousClock.now < deadline else { break }
+                visit(child, in: area)
+            }
+        }
+        visit(window, in: bounds)
+        return text
+    }
+
     /// Brings the original field back into focus. Returns false when it can't,
     /// so the caller doesn't paste into whatever has focus now.
     func restore() async -> Bool {

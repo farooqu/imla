@@ -58,7 +58,6 @@ private struct ModelSetupBanner: View {
 
 private struct GeneralTab: View {
     @ObservedObject var controller: DictationController
-    @ViewState private var trusted = Paster.canPaste
     @ViewState private var mic = AVCaptureDevice.authorizationStatus(for: .audio)
 
     var body: some View {
@@ -121,17 +120,11 @@ private struct GeneralTab: View {
                         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
                     }
                 }
-                LabeledContent("\(Paster.permissionName) (to paste)") {
-                    PermissionBadge(granted: trusted) {
-                        Paster.requestAccessibility()
-                        Paster.openPermissionSettings()
-                    }
-                }
+                AccessibilityPermission()
             }
         }
         .formStyle(.grouped)
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
-            trusted = Paster.canPaste
             mic = AVCaptureDevice.authorizationStatus(for: .audio)
         }
     }
@@ -167,6 +160,27 @@ private struct ModelStatus: View {
     }
 }
 
+private struct AccessibilityPermission: View {
+    @ViewState private var trusted = Paster.canPaste
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Paster.permissionName)
+                Text(trusted ? "Allows pasting and optional word boosting from the active window."
+                             : "Turn on Imla in System Settings to allow pasting and optional word boosting.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            PermissionBadge(granted: trusted, open: Paster.openPermissionSettings)
+        }
+        .onAppear { trusted = Paster.canPaste }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+            trusted = Paster.canPaste
+        }
+    }
+}
+
 private struct PermissionBadge: View {
     let granted: Bool
     let open: () -> Void
@@ -175,7 +189,7 @@ private struct PermissionBadge: View {
         if granted {
             Label("Granted", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
         } else {
-            Button("Grant…", action: open)
+            Button("Open System Settings", action: open)
         }
     }
 }
@@ -240,6 +254,11 @@ private struct VocabularyTab: View {
                 Spacer()
                 Button("Reveal config file") { NSWorkspace.shared.activateFileViewerSelecting([ImlaConfig.fileURL]) }
             }
+            Divider()
+            Toggle("Boost words from the active window", isOn: $controller.config.boostFromWindow)
+            Text("When dictation starts, Imla looks for names and terms in visible text. They stay on this Mac and apply only to that dictation.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            AccessibilityPermission()
         }
         .padding()
     }

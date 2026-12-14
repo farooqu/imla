@@ -133,12 +133,10 @@ enum Paster {
         ? "Device Control and Data Access" : "Accessibility"
 
     static func openPermissionSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-    }
-
-    static func requestAccessibility() {
+        // Ask first so macOS lists Imla even on the first visit.
         let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
         _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
     }
 
     /// Leaves the text on the clipboard for the user to paste themselves.

@@ -26,7 +26,27 @@ import Testing
     let json = #"{"cleanupEngine":"ollama","ollamaURL":"http://localhost:11434","ollamaModel":"qwen3:4b","vocabulary":[{"term":"Jira","boost":false},{"term":" jira "},{"term":"MR"}]}"#
     let config = try JSONDecoder().decode(ImlaConfig.self, from: Data(json.utf8))
     #expect(config.llmCleanup)
-    #expect(config.boostTerms == ["Jira", "MR"])
+    #expect(config.boostTerms { Issue.record("Read window without opt-in"); return "" } == ["Jira", "MR"])
+}
+
+@Test func windowBoostsLastOneDictationAndRespectSavedSpelling() throws {
+    var config = ImlaConfig()
+    config.vocabulary = [VocabularyEntry(term: "GitHub")]
+    config.boostFromWindow = true
+    let saved = try JSONEncoder().encode(config)
+    let loaded = try JSONDecoder().decode(ImlaConfig.self, from: saved)
+    let terms = loaded.boostTerms { "Ryszard uses GITHUB, SwiftUI and API. Ryszard kubernetes kubernetes 123 ABC123 My_Key" }
+    #expect(terms == ["GitHub", "SwiftUI", "API", "Ryszard", "kubernetes"])
+    #expect(loaded.boostTerms() == ["GitHub"])
+}
+
+@Test func windowLimitDoesNotDisplaceSavedTermsOrDistinctiveNames() {
+    var config = ImlaConfig()
+    config.boostFromWindow = true
+    config.vocabulary = [VocabularyEntry(term: "Imla")]
+    let names = (1...35).map { "A" + String(repeating: "b", count: $0 + 1) }
+    let terms = config.boostTerms { names.joined(separator: " ") + " macOS" }
+    #expect(terms == ["Imla", "macOS"] + names.prefix(29))
 }
 
 @Test func freshConfigHasNoPersonalDefaults() throws {
@@ -57,7 +77,7 @@ import Testing
     #expect(!config.llmCleanup)
     #expect(config.cleanupStyle == .casual)
     #expect(config.liveTranscript)
-    #expect(config.boostTerms == ["Imla"])
+    #expect(config.boostTerms() == ["Imla"])
     #expect(config.localSpeechModel == .parakeetUnified)
 
     let saved = try JSONEncoder().encode(config)
