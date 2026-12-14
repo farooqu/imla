@@ -8,8 +8,7 @@ public struct NemotronError: LocalizedError {
 
 /// In-process streaming Nemotron on Metal, through the NeMo-Speech.cpp C ABI.
 ///
-/// Every native call runs on one serial queue: the recognizer and its streams
-/// belong to a single thread.
+/// Native calls on a live recognizer and its streams run on one serial queue.
 public final class NemotronEngine: @unchecked Sendable {
     /// Strength of the decoder's phrase boosting for vocabulary terms.
     public static let boost: Float = 1.5
@@ -52,12 +51,21 @@ public final class NemotronEngine: @unchecked Sendable {
     }
 
     deinit {
-        queue.sync { if let recognizer { nemo_speech_asr_destroy(recognizer) } }
+        if let recognizer { nemo_speech_asr_destroy(recognizer) }
+    }
+
+    /// Once streams have finished or been cancelled, drain their queued calls and release the model.
+    public func close() {
+        queue.sync {
+            if let recognizer { nemo_speech_asr_destroy(recognizer) }
+            recognizer = nil
+        }
     }
 
     /// Starts one utterance, biased toward `phrases`.
     public func startStream(phrases: [String]) throws -> NemotronStream {
         try queue.sync {
+            guard let recognizer else { throw CancellationError() }
             var options = nemo_speech_asr_recognition_options_default()
             options.interim_results = true
             options.verbatim_transcripts = true
@@ -131,9 +139,9 @@ public final class NemotronStream: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             engine.queue.async { [self] in
                 continuation.resume(with: Result {
-                    if let failure { throw failure }
                     guard let handle else { throw CancellationError() }
                     defer { close() }
+                    if let failure { throw failure }
                     try NemotronEngine.check(nemo_speech_asr_stream_finish(handle), "finish recognition")
                     guard let text = try drain(handle, untilFinal: true) else {
                         throw NemotronError(message: "Recognition ended without a final transcript")

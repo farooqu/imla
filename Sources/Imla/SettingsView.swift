@@ -82,20 +82,28 @@ private struct GeneralTab: View {
                 Toggle("Play sounds", isOn: $controller.config.playSounds)
             }
             Section("Speech recognition") {
-                LabeledContent("Nemotron Speech Streaming English 0.6B") {
-                    ModelStatus(state: controller.modelState, url: NemotronModel.url,
-                                downloadBytes: NemotronModel.downloadBytes, install: controller.installModel)
+                let model = controller.config.localSpeechModel
+                Picker("Model", selection: $controller.config.localSpeechModel) {
+                    ForEach(LocalSpeechModel.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                Text("Runs on this Mac. The model is kept in NeMo-Speech's shared cache, so other apps using it share one copy.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Toggle("Show live transcript instead of the waveform", isOn: $controller.config.liveTranscript)
+                .disabled(!controller.canChangeSpeechModel)
+                LabeledContent("Model status") {
+                    ModelStatus(state: controller.modelState, url: model.url,
+                                downloadBytes: model.downloadBytes, install: controller.installModel)
+                }
+                if model == .nemotron {
+                    Toggle("Show live transcript instead of the waveform", isOn: $controller.config.liveTranscript)
+                } else {
+                    Text("Shows the waveform while you record and transcribes when you stop recording.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Cleanup") {
                 Toggle("Polish with LLM: remove fillers and apply self-corrections", isOn: $controller.config.llmCleanup)
                 LabeledContent("S1-mini by Superwhisper") {
                     if controller.config.llmCleanup {
-                        ModelStatus(state: controller.cleanupModelState, url: S1MiniModel.url,
-                                    downloadBytes: S1MiniModel.downloadBytes, install: controller.installCleanupModel)
+                        ModelStatus(state: controller.cleanupModelState, url: HuggingFaceModel.s1Mini.url,
+                                    downloadBytes: HuggingFaceModel.s1Mini.downloadBytes, install: controller.installCleanupModel)
                     } else {
                         Text("Off").foregroundStyle(.secondary)
                     }

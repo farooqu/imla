@@ -1,61 +1,6 @@
 import CLlama
 import Foundation
 
-/// "S1-mini" by "Superwhisper": a 0.6B model trained only to clean up dictation.
-/// Its license requires that exact name wherever it's used.
-///
-/// The file lives in the Hugging Face hub cache, where llama.cpp and the
-/// Hugging Face tools look for it, so other apps share the download.
-public enum S1MiniModel {
-    static let repo = "superwhisper/s1-mini-GGUF"
-    static let revision = "34add00a48a2e5d24e5a4ee5405a99620a3a240c"
-    static let fileName = "s1-mini-q4_k_m.gguf"
-    static let sha256 = "3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634"
-    public static let downloadBytes: Int64 = 484_219_808
-
-    /// The hub cache, resolved as huggingface_hub does.
-    static var hubCache: URL {
-        let env = ProcessInfo.processInfo.environment
-        func dir(_ key: String) -> String? { env[key].flatMap { $0.isEmpty ? nil : $0 } }
-        if let path = dir("HF_HUB_CACHE") ?? dir("HUGGINGFACE_HUB_CACHE") { return URL(fileURLWithPath: path) }
-        if let home = dir("HF_HOME") { return URL(fileURLWithPath: home).appendingPathComponent("hub") }
-        let cache = dir("XDG_CACHE_HOME").map(URL.init(fileURLWithPath:))
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache")
-        return cache.appendingPathComponent("huggingface/hub")
-    }
-
-    static var repoDirectory: URL { hubCache.appendingPathComponent("models--" + repo.replacingOccurrences(of: "/", with: "--")) }
-    public static var url: URL { repoDirectory.appendingPathComponent("snapshots/\(revision)/\(fileName)") }
-
-    /// Checked by size; the checksum is verified when it's downloaded.
-    public static func isInstalled() -> Bool {
-        // The snapshot entry is a symlink to the blob, so measure what it points to.
-        (try? FileManager.default.attributesOfItem(atPath: url.resolvingSymlinksInPath().path)[.size] as? Int64) == downloadBytes
-    }
-
-    /// Downloads into the hub cache's layout: the file under blobs/<sha256>,
-    /// linked from the pinned snapshot.
-    public static func install(progress: @escaping @Sendable (Double) -> Void) async throws {
-        let fm = FileManager.default
-        let blob = repoDirectory.appendingPathComponent("blobs/\(sha256)")
-        if (try? FileManager.default.attributesOfItem(atPath: blob.path)[.size] as? Int64) != downloadBytes {
-            let source = URL(string: "https://huggingface.co/\(repo)/resolve/\(revision)/\(fileName)")!
-            let file = try await Downloader.download(source, expectedBytes: downloadBytes, progress: progress)
-            defer { try? fm.removeItem(at: file) }
-            guard try ImlaCore.sha256(of: file) == sha256 else {
-                throw NemotronError(message: "The downloaded cleanup model didn't match its expected checksum")
-            }
-            try fm.createDirectory(at: blob.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? fm.removeItem(at: blob)
-            try fm.moveItem(at: file, to: blob)
-        }
-        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? fm.removeItem(at: url)
-        try fm.createSymbolicLink(atPath: url.path, withDestinationPath: "../../blobs/\(sha256)")
-        progress(1)
-    }
-}
-
 /// Runs S1-mini in process through llama.cpp, on the same ggml and Metal
 /// runtime as Nemotron. Every native call runs on one serial queue.
 public final class S1MiniEngine: @unchecked Sendable {

@@ -38,6 +38,46 @@ public struct Hotkey: Codable, Hashable {
     public static let `default` = Hotkey(keyCode: 49, modifiers: 0x1000 | 0x0800)
 }
 
+public enum LocalSpeechModel: String, Codable, CaseIterable, Sendable {
+    case nemotron
+    case parakeetUnified
+
+    public var title: String {
+        switch self {
+        case .nemotron: "Nemotron Streaming"
+        case .parakeetUnified: "Parakeet Unified (Q4)"
+        }
+    }
+
+    public var url: URL {
+        switch self {
+        case .nemotron: NemotronModel.url
+        case .parakeetUnified: HuggingFaceModel.parakeetUnified.url
+        }
+    }
+
+    public var downloadBytes: Int64 {
+        switch self {
+        case .nemotron: NemotronModel.downloadBytes
+        case .parakeetUnified: HuggingFaceModel.parakeetUnified.downloadBytes
+        }
+    }
+
+    public func isInstalled() -> Bool {
+        switch self {
+        case .nemotron: NemotronModel.isInstalled()
+        case .parakeetUnified: HuggingFaceModel.parakeetUnified.isInstalled()
+        }
+    }
+
+    public func install(progress: @escaping @Sendable (Double) -> Void) async throws {
+        switch self {
+        case .nemotron: try await NemotronModel.install(progress: progress)
+        case .parakeetUnified: try await HuggingFaceModel.parakeetUnified.install(progress: progress)
+        }
+    }
+}
+
 /// S1-mini's trained registers, from least to most formal.
 public enum CleanupStyle: String, Codable, CaseIterable {
     case casual
@@ -66,6 +106,7 @@ public enum CleanupStyle: String, Codable, CaseIterable {
 }
 
 public struct ImlaConfig: Codable, Equatable {
+    public var localSpeechModel = LocalSpeechModel.nemotron
     public var llmCleanup = true
     /// The register S1-mini writes in.
     public var cleanupStyle = CleanupStyle.semiFormal
@@ -81,6 +122,7 @@ public struct ImlaConfig: Codable, Equatable {
         // Tolerate missing keys so new settings don't reset existing files.
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = ImlaConfig()
+        localSpeechModel = (try? c.decodeIfPresent(LocalSpeechModel.self, forKey: .localSpeechModel)) ?? d.localSpeechModel
         llmCleanup = try c.decodeIfPresent(Bool.self, forKey: .llmCleanup) ?? d.llmCleanup
         cleanupStyle = (try? c.decodeIfPresent(CleanupStyle.self, forKey: .cleanupStyle)) ?? d.cleanupStyle
         hotkey = try c.decodeIfPresent(Hotkey.self, forKey: .hotkey) ?? d.hotkey
@@ -89,7 +131,7 @@ public struct ImlaConfig: Codable, Equatable {
         vocabulary = try c.decodeIfPresent([VocabularyEntry].self, forKey: .vocabulary) ?? d.vocabulary
     }
 
-    /// Phrases the Nemotron decoder is biased toward.
+    /// Phrases the selected decoder is biased toward.
     public var boostTerms: [String] {
         var seen = Set<String>()
         return vocabulary.map { $0.term.trimmingCharacters(in: .whitespaces) }

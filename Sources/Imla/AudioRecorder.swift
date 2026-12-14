@@ -1,6 +1,6 @@
 import AVFoundation
 
-/// Captures the default microphone as 16 kHz mono float samples for Nemotron.
+/// Captures the default microphone as 16 kHz mono float samples for speech recognition.
 final class AudioRecorder {
     private let engine = AVAudioEngine()
     private let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!

@@ -14,12 +14,13 @@ let package = Package(
     targets: [
         .target(name: "CNemoSpeech"),
         .target(name: "CLlama"),
+        .systemLibrary(name: "CParakeet"),
         .target(
             name: "ImlaCore",
-            dependencies: ["CNemoSpeech", "CLlama"],
+            dependencies: ["CNemoSpeech", "CLlama", "CParakeet"],
             linkerSettings: [
                 // The app bundle carries the libraries in Contents/Frameworks; tests load them from .runtime.
-                .unsafeFlags(["-L", runtime, "-lnemo_speech_asr_c", "-lllama",
+                .unsafeFlags(["-L", runtime, "-lnemo_speech_asr_c", "-lllama", "-limla_parakeet",
                               "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks",
                               "-Xlinker", "-rpath", "-Xlinker", runtime]),
             ]

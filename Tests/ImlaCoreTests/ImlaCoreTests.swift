@@ -33,6 +33,7 @@ import Testing
     let config = try JSONDecoder().decode(ImlaConfig.self, from: Data("{}".utf8))
     #expect(config.vocabulary.isEmpty)
     #expect(ImlaConfig().vocabulary.isEmpty)
+    #expect(config.localSpeechModel == .nemotron)
 }
 
 @Test func configIgnoresRetiredOpenAISettingsWithoutResettingPreferences() throws {
@@ -45,6 +46,7 @@ import Testing
           "cleanupEngine": "openAICompatible",
           "openAIURL": "https://cleanup.example/v1",
           "openAIModel": "cleanup",
+          "localSpeechModel": "parakeetUnified",
           "llmCleanup": false,
           "cleanupStyle": "casual",
           "liveTranscript": true,
@@ -56,8 +58,10 @@ import Testing
     #expect(config.cleanupStyle == .casual)
     #expect(config.liveTranscript)
     #expect(config.boostTerms == ["Imla"])
+    #expect(config.localSpeechModel == .parakeetUnified)
 
     let saved = try JSONEncoder().encode(config)
+    #expect(try JSONDecoder().decode(ImlaConfig.self, from: saved).localSpeechModel == .parakeetUnified)
     let fields = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
     let retired = ["speechEngine", "transcriptionURL", "transcriptionModel", "transcriptionPrompt",
                    "cleanupEngine", "openAIURL", "openAIModel"]

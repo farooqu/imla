@@ -1,0 +1,4 @@
+module CParakeet [system] {
+    header "imla_parakeet.h"
+    export *
+}

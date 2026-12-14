@@ -24,7 +24,7 @@ struct ImlaApp: App {
             WelcomeView(controller: delegate.controller)
         }
         .windowResizability(.contentSize)
-        .defaultLaunchBehavior(WelcomeView.isNeeded() ? .presented : .suppressed)
+        .defaultLaunchBehavior(WelcomeView.isNeeded(model: delegate.controller.config.localSpeechModel) ? .presented : .suppressed)
     }
 }
 

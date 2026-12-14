@@ -40,6 +40,8 @@ cp -a .runtime/lib/*.dylib "$APP/Contents/Frameworks/"
 mkdir -p "$APP/Contents/Resources/NeMo-Speech" "$APP/Contents/Resources/llama.cpp"
 cp .runtime/lib/LICENSE .runtime/lib/NOTICE .runtime/lib/THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/NeMo-Speech/"
 cp .runtime/lib/LICENSE-llama.cpp "$APP/Contents/Resources/llama.cpp/LICENSE"
+mkdir -p "$APP/Contents/Resources/transcribe.cpp"
+cp .runtime/lib/*LICENSE*transcribe* "$APP/Contents/Resources/transcribe.cpp/"
 # Sparkle, for updates. Its XPC services are only for sandboxed apps.
 cp -a .build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework "$APP/Contents/Frameworks/"
 rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"

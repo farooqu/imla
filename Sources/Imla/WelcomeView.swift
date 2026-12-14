@@ -14,9 +14,9 @@ struct WelcomeView: View {
     static let doneKey = "welcomeDone"
 
     /// Shown at launch until it's finished or skipped once, and only while something is still missing.
-    static func isNeeded() -> Bool {
+    static func isNeeded(model: LocalSpeechModel) -> Bool {
         !UserDefaults.standard.bool(forKey: doneKey)
-            && (!NemotronModel.isInstalled()
+            && (!model.isInstalled()
                 || AVCaptureDevice.authorizationStatus(for: .audio) != .authorized || !Paster.canPaste)
     }
 
