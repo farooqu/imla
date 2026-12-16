@@ -28,10 +28,15 @@ struct FocusTarget {
         // Electron apps such as Slack only build their accessibility tree when asked.
         AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
         let window = element(appElement, kAXFocusedWindowAttribute)
-        guard let focused = element(appElement, kAXFocusedUIElementAttribute) else {
+        let focused = element(appElement, kAXFocusedUIElementAttribute)
+        let role = focused.flatMap { value($0, kAXRoleAttribute) as? String }
+        // When accessibility starts after the user clicked into a field, Firefox
+        // can report only the window or document until focus moves again.
+        let firefoxContainer = app.bundleIdentifier == "org.mozilla.firefox" && (role == "AXWindow" || role == "AXWebArea")
+        guard let focused, !firefoxContainer else {
             return .unknown(FocusTarget(app: app, window: window, element: nil, anchor: nil))
         }
-        guard isEditable(focused) else { return .notEditable }
+        guard isEditable(focused, role: role) else { return .notEditable }
         let anchor = caretRect(focused) ?? frame(focused).flatMap { $0.height <= 120 ? $0 : nil }
         return .field(FocusTarget(app: app, window: window, element: focused, anchor: anchor))
     }
@@ -125,13 +130,14 @@ struct FocusTarget {
         return Self.element(appElement, kAXFocusedWindowAttribute).map { CFEqual($0, window) } ?? false
     }
 
-    private static func isEditable(_ element: AXUIElement) -> Bool {
-        let role = value(element, kAXRoleAttribute) as? String
+    private static func isEditable(_ element: AXUIElement, role: String?) -> Bool {
         if let role, textRoles.contains(role) { return true }
         var settable: DarwinBoolean = false
         AXUIElementIsAttributeSettable(element, kAXValueAttribute as CFString, &settable)
-        // WebKit can expose a rich-text editor as an editable web area without a character selection range.
-        return settable.boolValue && (role == "AXWebArea" || axValue(element, kAXSelectedTextRangeAttribute) != nil)
+        guard settable.boolValue else { return false }
+        if role == "AXWebArea" || axValue(element, kAXSelectedTextRangeAttribute) != nil { return true }
+        // WebKit can expose a contenteditable group with text markers instead of character offsets.
+        return role == "AXGroup" && value(element, "AXSelectedTextMarkerRange") != nil
     }
 
     private static func caretRect(_ element: AXUIElement) -> CGRect? {

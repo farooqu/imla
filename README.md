@@ -53,7 +53,7 @@ macOS remembers this, and updates don't ask again: Sparkle installs them without
 | **Esc** | Cancel without typing anything. |
 | **Menu bar icon** | Settings, the LLM toggle, and **Recent Dictations** (click one to copy it). |
 
-Click into a text field before you start: Imla won't start without one. Apps that don't report what has focus, such as Chrome, are allowed.
+Click into a text field before you start. Imla rejects known non-text controls. When a browser such as Firefox or Chrome reports only the window or page, Imla lets you dictate but can only remember the window. Keep the same tab and field focused until the text appears.
 
 A small pill under the caret shows what's happening by colour: gray bars follow your voice while you speak, blue while transcribing, purple while cleaning up, green when done. With Nemotron, turn on **Show live transcript** in Settings to see the words scroll by instead of the bars while you speak. Otherwise, words appear in the pill only when something needs your attention.
 
